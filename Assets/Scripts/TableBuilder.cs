@@ -24,12 +24,40 @@ public class TableBuilder
     static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
 
     // Templates live in Resources so player builds keep the shader variants (emission, particles).
-    static Material litTemplate, particleTemplate;
+    static Material litTemplate, litNormalTemplate, particleTemplate;
+    static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+    static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
+    static readonly int EmissionMapId = Shader.PropertyToID("_EmissionMap");
+
+    // Lit material with textures. Uses the normal-mapped template so builds keep that variant.
+    public static Material NewTextured(Color baseColor, float smoothness, float metallic, Texture baseMap, Texture normal,
+        Vector2 tiling, float normalScale = 1f, Texture emissionMap = null, Color? emission = null)
+    {
+        if (!litNormalTemplate) litNormalTemplate = Resources.Load<Material>("PinpallLitNormal");
+        var m = NewLit(baseColor, smoothness, metallic, emission ?? Color.black);
+        if (normal && litNormalTemplate) m.CopyPropertiesFromMaterial(litNormalTemplate);
+        m.SetColor(BaseColorId, baseColor);
+        m.SetFloat("_Smoothness", smoothness);
+        m.SetFloat("_Metallic", metallic);
+        m.EnableKeyword("_EMISSION");
+        m.SetColor(EmissionId, emission ?? Color.black);
+        if (baseMap) { m.SetTexture(BaseMapId, baseMap); m.SetTextureScale(BaseMapId, tiling); }
+        if (normal)
+        {
+            m.EnableKeyword("_NORMALMAP");
+            m.SetTexture(BumpMapId, normal);
+            m.SetFloat("_BumpScale", normalScale);
+        }
+        if (emissionMap) m.SetTexture(EmissionMapId, emissionMap);
+        return m;
+    }
 
     public static Material NewParticleMaterial()
     {
         if (!particleTemplate) particleTemplate = Resources.Load<Material>("PinpallParticle");
-        return particleTemplate ? new Material(particleTemplate) : new Material(Shader.Find("Sprites/Default"));
+        var m = particleTemplate ? new Material(particleTemplate) : new Material(Shader.Find("Sprites/Default"));
+        m.mainTexture = ProceduralTextures.SoftDot;   // round, soft particles instead of squares
+        return m;
     }
 
     public static Material NewLit(Color baseColor, float smoothness = 0.5f, float metallic = 0f, Color? emission = null)
@@ -56,7 +84,22 @@ public class TableBuilder
 
     Material Mat(string key, Color c, float smooth = 0.5f, float metal = 0f, Color? emission = null)
     {
-        if (!mats.TryGetValue(key, out var m)) mats[key] = m = NewLit(c, smooth, metal, emission);
+        if (mats.TryGetValue(key, out var m)) return m;
+        switch (key)
+        {
+            // Structural pieces: anodized brushed metal in the rail color.
+            case "wall": case "post": case "joint": case "slingBack": case "bumperBody":
+                m = NewTextured(Palette.Rails * 1.35f, 0.78f, 0.85f, ProceduralTextures.BrushedAlbedo, ProceduralTextures.BrushedNormal, new Vector2(1f, 6f), 0.6f);
+                break;
+            // Cabinet body: dark carbon fibre with a clear-coat sheen.
+            case "cabinet":
+                m = NewTextured(Palette.Rails * 0.9f, 0.82f, 0.35f, ProceduralTextures.CarbonAlbedo, ProceduralTextures.CarbonNormal, new Vector2(10f, 10f), 0.8f);
+                break;
+            default:
+                m = NewLit(c, smooth, metal, emission);
+                break;
+        }
+        mats[key] = m;
         return m;
     }
 
@@ -88,8 +131,9 @@ public class TableBuilder
     void BuildCabinet()
     {
         // Playfield surface
-        var floor = Box("Playfield", new Vector3(0f, -0.1f, -0.15f), new Vector3(10.4f, 0.2f, 20.6f), Mat("playfield", Palette.Playfield, 0.88f, 0.1f));
+        var floor = Box("Playfield", new Vector3(0f, -0.1f, -0.15f), new Vector3(10.4f, 0.2f, 20.6f), Mat("cabinet", Palette.Rails));
         floor.GetComponent<Collider>().sharedMaterial = floorPhys;
+        BuildPlayfieldSurface();
 
         // Cabinet body + side rails framing the table
         var body = Mat("cabinet", Palette.Rails, 0.35f, 0.2f);
@@ -102,10 +146,26 @@ public class TableBuilder
         var glowMat = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Primary);
         foreach (var x in new[] { -5.6f, 5.6f })
         {
-            var strip = Box("RailGlow", new Vector3(x, 0.87f, -0.15f), new Vector3(0.08f, 0.04f, 21.6f), glowMat);
-            Destroy(strip);
+            var strip = Tube("RailGlow", new Vector3(x, 0.88f, -11f), new Vector3(x, 0.88f, 10.6f), 0.07f, glowMat);
             AddGlow(strip, glowMat, Palette.Primary, 1.6f, ambient: true);
         }
+
+        // Chrome lockdown bar across the front and chrome side trims
+        var chrome = NewLit(Palette.Light, 0.96f, 1f);
+        Tube("LockdownBar", new Vector3(-6f, 0.92f, -10.85f), new Vector3(6f, 0.92f, -10.85f), 0.28f, chrome);
+        foreach (var x in new[] { -6.02f, 6.02f })
+            Tube("SideTrim", new Vector3(x, 0.55f, -11.05f), new Vector3(x, 0.55f, 10.75f), 0.08f, chrome);
+
+        // Cabinet side art: two gradient neon stripes per side
+        foreach (var x in new[] { -6.01f, 6.01f })
+        {
+            var s1 = NewLit(Palette.Shadow, 0.6f, 0f, Palette.Secondary * 0.9f);
+            var s2 = NewLit(Palette.Shadow, 0.6f, 0f, Palette.Primary * 0.7f);
+            Destroy(Box("SideArtA", new Vector3(x, -0.35f, -0.15f), new Vector3(0.02f, 0.12f, 21.4f), s1));
+            Destroy(Box("SideArtB", new Vector3(x, -0.6f, -0.15f), new Vector3(0.02f, 0.05f, 21.4f), s2));
+        }
+
+        BuildArcadeRoom();
 
         // Backbox with the marquee
         Destroy(Box("Backbox", new Vector3(0f, 2.2f, 11.3f), new Vector3(11.6f, 4.6f, 1.2f), body));
@@ -127,7 +187,92 @@ public class TableBuilder
         title.outlineColor = Palette.Secondary;
 
         // Floor under the cabinet
-        Destroy(Box("Ground", new Vector3(0f, -1.7f, 0f), new Vector3(80f, 0.2f, 80f), Mat("ground", Palette.Shadow, 0.2f)));
+        var groundMat = NewTextured(Palette.Shadow * 1.4f, 0.7f, 0.2f, ProceduralTextures.CarbonAlbedo, ProceduralTextures.CarbonNormal, new Vector2(60f, 60f), 0.4f);
+        Destroy(Box("Ground", new Vector3(0f, -1.7f, 0f), new Vector3(80f, 0.2f, 80f), groundMat));
+    }
+
+    // The painted playfield: a quad carrying the procedural art, with its line work as an emission map.
+    void BuildPlayfieldSurface()
+    {
+        var go = new GameObject("PlayfieldArt");
+        go.transform.SetParent(Root, false);
+        var m = new Mesh();
+        float x0 = ProceduralTextures.MinX, x1 = ProceduralTextures.MaxX, z0 = ProceduralTextures.MinZ, z1 = ProceduralTextures.MaxZ;
+        m.vertices = new[] { new Vector3(x0, 0.0008f, z0), new Vector3(x1, 0.0008f, z0), new Vector3(x1, 0.0008f, z1), new Vector3(x0, 0.0008f, z1) };
+        m.uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) };
+        m.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+        m.RecalculateNormals();
+        m.RecalculateTangents();
+        m.RecalculateBounds();
+        go.AddComponent<MeshFilter>().sharedMesh = m;
+        var mat = NewTextured(Color.white, 0.93f, 0.05f, ProceduralTextures.PlayfieldAlbedo, null, Vector2.one,
+            emissionMap: ProceduralTextures.PlayfieldGlow, emission: Color.white * 1.15f);
+        go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+
+        // Flat logo printed on the playfield
+        var logo = new GameObject("PlayfieldLogo").AddComponent<TextMeshPro>();
+        logo.transform.SetParent(Root, false);
+        logo.transform.localPosition = new Vector3(-0.15f, 0.004f, 0.6f);
+        logo.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        logo.text = "PINPALL";
+        logo.fontSize = 9f;
+        logo.fontStyle = FontStyles.Bold | FontStyles.Italic;
+        logo.characterSpacing = 8f;
+        logo.alignment = TextAlignmentOptions.Center;
+        logo.rectTransform.sizeDelta = new Vector2(6f, 1.6f);
+        logo.color = Palette.WithAlpha(Palette.Secondary, 0.55f);
+        logo.outlineWidth = 0.25f;
+        logo.outlineColor = Palette.WithAlpha(Palette.Accent, 0.5f);
+    }
+
+    // A dim arcade around the cabinet: back wall with neon tubes and neighbouring cabinet silhouettes,
+    // all fogged and soft-focused so the table stays the hero.
+    void BuildArcadeRoom()
+    {
+        var wallMat = NewTextured(Palette.Shadow * 1.6f, 0.4f, 0.1f, ProceduralTextures.CarbonAlbedo, ProceduralTextures.CarbonNormal, new Vector2(30f, 8f), 0.3f);
+        Destroy(Box("BackWall", new Vector3(0f, 6f, 26f), new Vector3(80f, 16f, 0.5f), wallMat));
+        Destroy(Box("SideWallL", new Vector3(-24f, 6f, 0f), new Vector3(0.5f, 16f, 60f), wallMat));
+        Destroy(Box("SideWallR", new Vector3(24f, 6f, 0f), new Vector3(0.5f, 16f, 60f), wallMat));
+
+        var colors = new[] { Palette.Primary, Palette.Secondary, Palette.Props, Palette.Accent };
+        for (int i = 0; i < 7; i++)
+        {
+            float x = -18f + i * 6f;
+            var c = colors[i % colors.Length];
+            var tm = NewLit(Palette.Shadow, 0.5f, 0f, c * 2.2f);
+            Tube("NeonTube", new Vector3(x, 1.5f, 25.6f), new Vector3(x, 10f, 25.6f), 0.18f, tm);
+        }
+        var bar = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Secondary * 1.6f);
+        Tube("NeonBar", new Vector3(-22f, 11f, 25.6f), new Vector3(22f, 11f, 25.6f), 0.14f, bar);
+    }
+
+    Light PointLight(Transform parent, Vector3 worldPos, Color c, float range)
+    {
+        var go = new GameObject("Lamp");
+        go.transform.SetParent(parent, true);
+        go.transform.position = Root.TransformPoint(worldPos);
+        var l = go.AddComponent<Light>();
+        l.type = LightType.Point;
+        l.color = c;
+        l.range = range;
+        l.intensity = 0.6f;
+        l.shadows = LightShadows.None;
+        return l;
+    }
+
+    // Cylinder from a to b (visual only).
+    GameObject Tube(string name, Vector3 a, Vector3 b, float diameter, Material m)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        go.name = name;
+        go.transform.SetParent(Root, false);
+        var d = b - a;
+        go.transform.localPosition = (a + b) * 0.5f;
+        go.transform.localRotation = Quaternion.FromToRotation(Vector3.up, d.normalized);
+        go.transform.localScale = new Vector3(diameter, d.magnitude * 0.5f, diameter);
+        go.GetComponent<Renderer>().sharedMaterial = m;
+        Object.DestroyImmediate(go.GetComponent<Collider>());
+        return go;
     }
 
     void BuildPlayfieldArt()
@@ -181,7 +326,7 @@ public class TableBuilder
         Polyline("Bottom", new List<Vector2> { new(-5.1f, -10.3f), new(5.1f, -10.3f) }, 0.2f, wall, null, default);
         Polyline("LaneWall", new List<Vector2> { new(4.2f, -10.3f), new(4.2f, 4.3f) }, 0.15f, wall, cap, Palette.Primary);
 
-        var guide = NewLit(Palette.Rails, 0.6f, 0.3f);
+        var guide = Mat("wall", Palette.Rails);
         var guideCap = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Props);
         Polyline("GuideL", new List<Vector2> { new(-5.0f, -4.8f), new(-2.2f, -7.25f) }, 0.2f, guide, guideCap, Palette.Props);
         Polyline("GuideR", new List<Vector2> { new(4.2f, -4.8f), new(2.2f, -7.25f) }, 0.2f, guide, guideCap, Palette.Props);
@@ -203,7 +348,11 @@ public class TableBuilder
         var face = NewLit(Palette.Shadow, 0.6f, 0f, Palette.Secondary);
         var seg = Segment(name + "Kicker", a, c, 0.2f, WallHeight * 0.85f, face);
         seg.GetComponent<Collider>().sharedMaterial = wallPhys;
-        AddGlow(seg, face, Palette.Secondary, 1.4f, ambient: false);
+        var slingGlow = AddGlow(seg, face, Palette.Secondary, 1.4f, ambient: false);
+        var mid = (a + c) * 0.5f;
+        var dirN = new Vector2(-(c - a).normalized.y, (c - a).normalized.x);
+        slingGlow.lamp = PointLight(Root, new Vector3(mid.x, 0.6f, mid.y), Palette.Secondary, 2.2f);
+        slingGlow.lampScale = 0.4f;
 
         var dir = (c - a).normalized;
         var n = new Vector2(-dir.y, dir.x);
@@ -234,7 +383,9 @@ public class TableBuilder
             capGo.transform.localPosition = new Vector3(0f, 1.15f, 0f);
             capGo.transform.localScale = new Vector3(0.85f, 0.2f, 0.85f);
             Destroy(capGo);
-            AddGlow(capGo, capMat, Palette.Primary, 1.8f, ambient: false);
+            var capGlow = AddGlow(capGo, capMat, Palette.Primary, 1.8f, ambient: false);
+            capGlow.lamp = PointLight(root.transform, new Vector3(p.x, 0.9f, p.y), Palette.Primary, 2.6f);
+            capGlow.lampScale = 0.55f;
 
             var skirt = NewLit(Palette.Shadow, 0.8f, 0f, Palette.Secondary);
             var skirtGo = Cyl("Skirt", Vector3.zero, 1.15f, 0.02f, skirt);
@@ -377,6 +528,22 @@ public class TableBuilder
         }
         var g = AddGlowShared(capMat, Palette.Primary);
         if (g) AmbientGlows.Add(g);
+
+        // Glowing arrows printed on the ramp surface, pointing up the ramp
+        var arrowMat = NewLit(Palette.Shadow, 0.8f, 0f, Palette.Accent);
+        for (int i = 0; i < 3; i++)
+        {
+            float t = 0.25f + i * 0.22f;
+            float z = Mathf.Lerp(zStart, zEnd, t), y = Mathf.Lerp(0f, top, t) + 0.012f;
+            foreach (var side in new[] { -1f, 1f })
+            {
+                var arm = Box("RampArrow", new Vector3((x0 + x1) * 0.5f + side * 0.17f, y, z), new Vector3(0.45f, 0.01f, 0.08f), arrowMat);
+                arm.transform.localRotation = Quaternion.Euler(-11.1f, 0f, 0f) * Quaternion.Euler(0f, side * 35f, 0f);
+                Destroy(arm);
+            }
+        }
+        var ag = AddGlow(new GameObject("RampArrowDriver"), arrowMat, Palette.Accent, 1.2f, ambient: true);
+        ag.transform.SetParent(Root, false);
 
         // Back stop at the top so a too-hot shot can't fly off
         var stop = Box("RampStop", new Vector3((x0 + x1) * 0.5f, top + 0.25f, zEnd + 0.08f), new Vector3(x1 - x0 + 0.24f, 0.5f, 0.12f), railMat);
@@ -543,11 +710,9 @@ public class TableBuilder
             seg.GetComponent<Collider>().sharedMaterial = wallPhys;
             if (cap)
             {
-                var mid = (pts[i] + pts[i + 1]) * 0.5f;
-                var d = pts[i + 1] - pts[i];
-                var c = Box(name + "Glow", new Vector3(mid.x, WallHeight + 0.02f, mid.y), new Vector3(thickness * 0.45f, 0.04f, d.magnitude), cap);
-                c.transform.localRotation = Quaternion.LookRotation(new Vector3(d.x, 0f, d.y), Vector3.up);
-                Destroy(c);
+                var a3 = new Vector3(pts[i].x, WallHeight + 0.03f, pts[i].y);
+                var b3 = new Vector3(pts[i + 1].x, WallHeight + 0.03f, pts[i + 1].y);
+                Tube(name + "Glow", a3, b3, thickness * 0.5f, cap);
             }
         }
         // Rounded joints so the ball never catches on a seam

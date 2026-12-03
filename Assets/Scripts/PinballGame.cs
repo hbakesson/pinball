@@ -90,6 +90,7 @@ public class PinballGame : MonoBehaviour
         BuildPostFx();
 
         gameObject.AddComponent<Sfx>();
+        QualitySettings.realtimeReflectionProbes = true;
 
         Table = new TableBuilder();
         Table.Build(transform);
@@ -98,6 +99,7 @@ public class PinballGame : MonoBehaviour
             if (g.name == "ShootAgainLamp") shootAgainLamp = g;
 
         for (int i = 0; i < maxBalls; i++) balls.Add(CreateBall(i));
+        BuildReflections();
 
         Effects = new GameObject("Fx").AddComponent<Fx>();
         Effects.transform.SetParent(transform, false);
@@ -220,9 +222,53 @@ public class PinballGame : MonoBehaviour
         vig.color.Override(Palette.Shadow);
         var ca = profile.Add<ColorAdjustments>(true);
         ca.saturation.Override(15f);
-        ca.contrast.Override(10f);
+        ca.contrast.Override(12f);
+        bloom.dirtTexture.Override(ProceduralTextures.LensDirt);
+        bloom.dirtIntensity.Override(2.5f);
+        bloom.highQualityFiltering.Override(true);
+        var smh = profile.Add<ShadowsMidtonesHighlights>(true);
+        smh.shadows.Override(new Vector4(0.92f, 0.95f, 1.12f, -0.02f));   // indigo-cool shadows
+        smh.highlights.Override(new Vector4(1.06f, 1.0f, 0.95f, 0f));     // warm highlights
+        var grain = profile.Add<FilmGrain>(true);
+        grain.type.Override(FilmGrainLookup.Thin1);
+        grain.intensity.Override(0.18f);
+        grain.response.Override(0.85f);
+        var chroma = profile.Add<ChromaticAberration>(true);
+        chroma.intensity.Override(0.05f);
+        var dof = profile.Add<DepthOfField>(true);
+        dof.mode.Override(DepthOfFieldMode.Gaussian);
+        dof.gaussianStart.Override(26f);
+        dof.gaussianEnd.Override(55f);
+        dof.gaussianMaxRadius.Override(1.2f);
+        dof.highQualitySampling.Override(true);
         vol.sharedProfile = profile;
     }
+
+    // Real-time box-projected reflection probe over the table: neon reflects in the glossy playfield
+    // and in the chrome balls. Re-rendered a few times a second, time-sliced.
+    ReflectionProbe probe;
+    void BuildReflections()
+    {
+        var go = new GameObject("TableReflections");
+        go.transform.SetParent(transform, false);
+        go.transform.position = new Vector3(0f, 1.2f, 0f);
+        probe = go.AddComponent<ReflectionProbe>();
+        probe.mode = ReflectionProbeMode.Realtime;
+        probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
+        probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.IndividualFaces;
+        probe.resolution = 256;
+        probe.hdr = true;
+        probe.boxProjection = true;
+        probe.size = new Vector3(14f, 6f, 24f);
+        probe.nearClipPlane = 0.05f;
+        probe.farClipPlane = 60f;
+        probe.clearFlags = ReflectionProbeClearFlags.SolidColor;
+        probe.backgroundColor = Palette.Shadow;
+        probe.intensity = 1.1f;
+        InvokeRepeating(nameof(RefreshReflections), 0.2f, 0.25f);
+    }
+
+    void RefreshReflections() { if (probe) probe.RenderProbe(); }
 
     Rigidbody CreateBall(int index)
     {
@@ -231,7 +277,7 @@ public class PinballGame : MonoBehaviour
         go.tag = "Player";
         go.transform.SetParent(transform, false);
         go.transform.localScale = Vector3.one * 0.5f;
-        go.GetComponent<Renderer>().sharedMaterial = TableBuilder.NewLit(Palette.Light, 0.95f, 0.9f, Palette.Accent * 0.35f);
+        go.GetComponent<Renderer>().sharedMaterial = TableBuilder.NewLit(Palette.Light, 0.97f, 1f, Palette.Accent * 0.12f);
         go.GetComponent<Collider>().sharedMaterial = new PhysicsMaterial("Ball")
         {
             bounciness = 0.3f, dynamicFriction = 0.05f, staticFriction = 0.05f,

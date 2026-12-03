@@ -5,6 +5,8 @@ public class Glow : MonoBehaviour
 {
     public Color color;
     public float idle = 1.2f, flashPeak = 6f, decay = 8f;
+    public Light lamp;           // optional real light that follows the glow level
+    public float lampScale = 0.5f;
     Material mat;
     float level;
     Vector3 baseScale;
@@ -36,5 +38,9 @@ public class Glow : MonoBehaviour
         Apply();
     }
 
-    void Apply() => mat.SetColor(EmissionId, color * level);
+    void Apply()
+    {
+        mat.SetColor(EmissionId, color * level);
+        if (lamp) lamp.intensity = level * lampScale;
+    }
 }

@@ -39,6 +39,8 @@ public class Fx : MonoBehaviour
         var r = go.GetComponent<ParticleSystemRenderer>();
         r.sharedMaterial = TableBuilder.NewParticleMaterial();
 
+        BuildMotes();
+
         for (int i = 0; i < 12; i++)
         {
             var t = new GameObject("FloatText").AddComponent<TextMeshPro>();
@@ -54,6 +56,42 @@ public class Fx : MonoBehaviour
             textAge.Add(99f);
             textStart.Add(Vector3.zero);
         }
+    }
+
+    // Slow-drifting dust in the light above the table — makes the space feel inhabited.
+    void BuildMotes()
+    {
+        var go = new GameObject("Motes");
+        go.transform.SetParent(transform, false);
+        go.transform.position = new Vector3(0f, 1.6f, 0f);
+        var ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = ps.main;
+        main.loop = true;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(6f, 10f);
+        main.startSpeed = 0.05f;
+        main.startSize = new ParticleSystem.MinMaxCurve(0.03f, 0.07f);
+        main.startColor = new ParticleSystem.MinMaxGradient(Palette.WithAlpha(Palette.Light, 0.35f), Palette.WithAlpha(Palette.Primary, 0.3f));
+        main.gravityModifier = 0f;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.maxParticles = 80;
+        var em = ps.emission;
+        em.rateOverTime = 8f;
+        var shape = ps.shape;
+        shape.shapeType = ParticleSystemShapeType.Box;
+        shape.scale = new Vector3(10f, 2f, 20f);
+        var noise = ps.noise;
+        noise.enabled = true;
+        noise.strength = 0.08f;
+        noise.frequency = 0.25f;
+        var col = ps.colorOverLifetime;
+        col.enabled = true;
+        var grad = new Gradient();
+        grad.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+            new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.3f), new GradientAlphaKey(1f, 0.7f), new GradientAlphaKey(0f, 1f) });
+        col.color = grad;
+        go.GetComponent<ParticleSystemRenderer>().sharedMaterial = TableBuilder.NewParticleMaterial();
+        ps.Play();
     }
 
     public void Burst(Vector3 pos, Color color, int count = 10, float speed = 3f)
