@@ -123,10 +123,14 @@ public class PinballGame : MonoBehaviour
         PinballInput.DebugLeft = PinballInput.DebugRight = PinballInput.DebugPlunger = PinballInput.DebugNudge = false;
     }
 
+    // Apple TV (and anything else flagged low-power) gets a lighter render profile; see ApplyDeviceProfile.
+    // Settable from tools to preview the profile in the Editor.
+    public static bool LowPowerDevice = Application.platform == RuntimePlatform.tvOS;
+
     void Awake()
     {
         I = this;
-        Application.targetFrameRate = 120;
+        Application.targetFrameRate = LowPowerDevice ? 60 : 120;
         Time.fixedDeltaTime = 1f / 240f;
         Physics.gravity = gravity;
         Physics.defaultMaxDepenetrationVelocity = 6f;
@@ -157,6 +161,31 @@ public class PinballGame : MonoBehaviour
         Ui = new GameObject("UI").AddComponent<Hud>();
         Ui.transform.SetParent(transform, false);
         Ui.Build(mainCam);
+        if (LowPowerDevice) ApplyDeviceProfile();
+    }
+
+    // Apple TV profile: 60 fps, ~1440p internal resolution, cheaper reflections and post FX.
+    // Physics stays at 240 Hz (the ball feel depends on it, and it is cheap).
+    void ApplyDeviceProfile()
+    {
+        QualitySettings.vSyncCount = 1;
+        if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+        {
+            urp.renderScale = Mathf.Clamp(1440f / Mathf.Max(1, Screen.height), 0.5f, 1f);
+            urp.shadowDistance = 30f;
+            urp.msaaSampleCount = 1;
+        }
+        var data = mainCam.GetComponent<UniversalAdditionalCameraData>();
+        data.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+        if (probe)
+        {
+            probe.resolution = 128;
+            CancelInvoke(nameof(RefreshReflections));
+            InvokeRepeating(nameof(RefreshReflections), 0.2f, 0.5f);
+        }
+        if (postProfile.TryGet(out DepthOfField dof)) dof.active = false;
+        if (postProfile.TryGet(out FilmGrain grain)) grain.active = false;
+        if (postProfile.TryGet(out Bloom bloom)) bloom.highQualityFiltering.Override(false);
     }
 
     IEnumerator Start()

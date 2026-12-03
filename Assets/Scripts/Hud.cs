@@ -132,7 +132,7 @@ public class Hud : MonoBehaviour
         fade.raycastTarget = false;
     }
 
-    public static string LaunchKey => PinballInput.UsingGamepad ? "A" : "SPACE";
+    public static string LaunchKey => PinballInput.UsingRemote ? "CLICK" : PinballInput.UsingGamepad ? "A" : "SPACE";
 
     // Prompts follow the last device used (keyboard or Xbox controller).
     // Switch the game-over prompt between "play again" and initials entry.
@@ -140,15 +140,21 @@ public class Hud : MonoBehaviour
 
     void ApplyPrompts()
     {
-        bool pad = PinballInput.UsingGamepad;
-        titlePrompt.text = pad ? "PRESS A TO PLAY" : "PRESS SPACE TO PLAY";
-        titleHelp.text = pad
+        bool pad = PinballInput.UsingGamepad, remote = PinballInput.UsingRemote;
+        titlePrompt.text = remote ? "CLICK TO PLAY" : pad ? "PRESS A TO PLAY" : "PRESS SPACE TO PLAY";
+        titleHelp.text = remote
+            ? "FLIPPERS  TOUCH LEFT / RIGHT     PLUNGER  HOLD CLICK     NUDGE  PLAY/PAUSE     PAUSE  MENU"
+            : pad
             ? "FLIPPERS  LB / RB  OR  LT / RT     PLUNGER  HOLD A     NUDGE  Y     PAUSE  MENU"
             : "FLIPPERS  SHIFT / Z  / ARROWS     PLUNGER  HOLD SPACE     NUDGE  UP / N     PAUSE  ESC";
-        PausePrompt.text = pad
+        PausePrompt.text = remote
+            ? "SWIPE  SELECT / ADJUST     CLICK  CONFIRM     MENU  RESUME"
+            : pad
             ? "D-PAD  SELECT / ADJUST     A  CONFIRM     B  RESUME"
             : "UP / DOWN  SELECT     LEFT / RIGHT  ADJUST     ENTER  CONFIRM";
-        endPrompt.text = entryPrompts
+        endPrompt.text = remote
+            ? (entryPrompts ? "SWIPE UP / DOWN  LETTER     SWIPE LEFT / RIGHT  MOVE     MENU  OK" : "CLICK  PLAY AGAIN      MENU  TITLE")
+            : entryPrompts
             ? (pad ? "UP / DOWN  LETTER     LEFT / RIGHT  MOVE     A  OK" : "TYPE YOUR INITIALS     ARROWS  ADJUST     ENTER  OK")
             : (pad ? "A  PLAY AGAIN      B  TITLE" : "SPACE  PLAY AGAIN      ESC  TITLE");
     }
@@ -263,7 +269,7 @@ public class Hud : MonoBehaviour
         return (head, body);
     }
 
-    public static string FlipKeys => PinballInput.UsingGamepad ? "LB / RB" : "SHIFT  OR  LEFT / RIGHT";
+    public static string FlipKeys => PinballInput.UsingRemote ? "LEFT / RIGHT ON THE TOUCH SURFACE" : PinballInput.UsingGamepad ? "LB / RB" : "SHIFT  OR  LEFT / RIGHT";
 
     // Mission-complete style toasts, queued so they never overwrite each other.
     public void ShowToast(string text, Color c)

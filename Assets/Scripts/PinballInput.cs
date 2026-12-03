@@ -6,12 +6,23 @@ using UnityEngine.InputSystem;
 // Xbox controller:  LB / LT  left flipper     RB / RT  right flipper     A (hold)  plunger
 //                   Y / X    nudge            Menu     pause             B         back
 //                   D-pad / left stick: menu navigation, A confirm
+//
+// Siri Remote (tvOS): in play the touch surface reports absolute positions, so resting a thumb on
+//                   the left / right half holds that flipper. Click = plunger, Play/Pause = nudge,
+//                   Menu = pause / back (exits to the Home screen only from the title).
 public static class PinballInput
 {
     public static bool DebugLeft, DebugRight, DebugPlunger, DebugNudge;
 
     // Which device the player touched last, so on-screen prompts can match it.
     public static bool UsingGamepad { get; private set; }
+    // The active pad is an Apple TV Siri Remote (touch surface + click), not a full controller.
+    public static bool UsingRemote => UsingGamepad && G != null && IsRemote(G);
+    static bool IsRemote(Gamepad g)
+    {
+        var p = g.description.product ?? "";
+        return p.IndexOf("remote", System.StringComparison.OrdinalIgnoreCase) >= 0;
+    }
     public static event System.Action DeviceChanged;
 
     const float TriggerPress = 0.35f;
@@ -44,6 +55,7 @@ public static class PinballInput
         typed.Clear();
         hooked = null;
         rumbleUntil = -1f;
+        remoteMode = -1;
     }
 
     // ---------------- gameplay ----------------
@@ -51,12 +63,12 @@ public static class PinballInput
     public static bool Left =>
         DebugLeft
         || (K != null && (K.leftShiftKey.isPressed || K.zKey.isPressed || K.leftArrowKey.isPressed || K.aKey.isPressed))
-        || (G != null && (G.leftShoulder.isPressed || G.leftTrigger.ReadValue() > TriggerPress));
+        || (G != null && (G.leftShoulder.isPressed || G.leftTrigger.ReadValue() > TriggerPress || G.dpad.left.isPressed));
 
     public static bool Right =>
         DebugRight
         || (K != null && (K.rightShiftKey.isPressed || K.slashKey.isPressed || K.rightArrowKey.isPressed || K.dKey.isPressed))
-        || (G != null && (G.rightShoulder.isPressed || G.rightTrigger.ReadValue() > TriggerPress));
+        || (G != null && (G.rightShoulder.isPressed || G.rightTrigger.ReadValue() > TriggerPress || G.dpad.right.isPressed));
 
     public static bool Plunger =>
         DebugPlunger
@@ -130,6 +142,7 @@ public static class PinballInput
             if (hooked != null) hooked.onTextInput += OnText;
         }
         if (!TextEntry) typed.Clear();
+        ApplyRemoteMode();
         if (rumbleUntil > 0f && Time.unscaledTime >= rumbleUntil) StopRumble();
 
         bool pad = UsingGamepad;
@@ -141,6 +154,24 @@ public static class PinballInput
             if (!pad) StopRumble();
             DeviceChanged?.Invoke();
         }
+    }
+
+    // tvOS: absolute touch positions only while playing (flippers by side); relative swipes in
+    // menus so the touch surface navigates. Menu exits to Home only from the title screen.
+    static int remoteMode = -1;
+    static void ApplyRemoteMode()
+    {
+        var game = PinballGame.I;
+        int mode = game == null ? 0 : (int)game.State + 1;
+        if (mode == remoteMode) return;
+        remoteMode = mode;
+#if UNITY_TVOS && !UNITY_EDITOR
+        bool playing = game != null && game.State == GameState.Playing;
+        UnityEngine.tvOS.Remote.reportAbsoluteDpadValues = playing;
+        UnityEngine.tvOS.Remote.allowExitToHome = game == null || game.State == GameState.Title;
+        UnityEngine.tvOS.Remote.allowRemoteRotation = false;
+        UnityEngine.tvOS.Remote.touchesEnabled = false;
+#endif
     }
 
     static bool AnyGamepadActivity(Gamepad g)
