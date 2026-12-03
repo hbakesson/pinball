@@ -7,7 +7,7 @@ using UnityEngine.UI;
 // ScreenSpaceCamera canvas so the HUD shows up in every capture path.
 public class Hud : MonoBehaviour
 {
-    public TextMeshProUGUI ScoreText, BallText, MultText, MessageText;
+    public TextMeshProUGUI ScoreText, BallText, MultText, MessageText, GoalText;
     public RectTransform PowerFill;
     public GameObject HudRoot, TitleRoot, PauseRoot, EndRoot;
     public TextMeshProUGUI TitleBest, PausePrompt, EndScore, EndBest, EndNewBest, EndBanner;
@@ -38,6 +38,10 @@ public class Hud : MonoBehaviour
         MessageText = Text(HudRoot.transform, "", 96, Palette.Accent, new Vector2(0.5f, 0.62f), TextAlignmentOptions.Center);
         MessageText.characterSpacing = 8f;
         MessageText.gameObject.SetActive(false);
+
+        // Goal hint: always tells the player what to aim for next.
+        GoalText = Text(HudRoot.transform, "", 30, Palette.WithAlpha(Palette.Light, 0.85f), new Vector2(0.5f, 0.045f), TextAlignmentOptions.Center);
+        GoalText.characterSpacing = 10f;
 
         // Plunger power meter (scaled bar, no sprite needed)
         var meterBg = Rect(HudRoot.transform, "PowerBg", new Vector2(0.955f, 0.12f), new Vector2(26, 260), new Vector2(0.5f, 0f));

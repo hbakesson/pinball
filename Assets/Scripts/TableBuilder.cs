@@ -16,6 +16,7 @@ public class TableBuilder
     public readonly List<Glow> AmbientGlows = new();
     public readonly List<DropTarget> DropTargets = new();
     public Glow RampLamp;
+    public readonly List<Glow> TargetLamps = new();
     public Vector3[] HabitrailPath;
 
     PhysicsMaterial wallPhys, flipperPhys, floorPhys;
@@ -120,6 +121,7 @@ public class TableBuilder
         BuildTopLanes();
         BuildFlippers();
         BuildPlungerAndDrain();
+        BuildCenterPost();
         BuildRamp();
         BuildSpinner();
         BuildDropTargets();
@@ -430,7 +432,7 @@ public class TableBuilder
 
     void BuildFlippers()
     {
-        var mesh = FlipperMesh(1.75f, 0.26f, 0.12f, 0.04f, 0.42f);
+        var mesh = FlipperMesh(1.8f, 0.26f, 0.12f, 0.04f, 0.42f);
         var mat = NewLit(Palette.Light, 0.85f, 0.2f, Palette.Secondary);
         foreach (var left in new[] { true, false })
         {
@@ -454,6 +456,17 @@ public class TableBuilder
             var pivot = Cyl("Pivot", go.transform.position + Vector3.up * 0.44f, 0.22f, 0.03f, Mat("post", Palette.Rails));
             Destroy(pivot);
         }
+    }
+
+    // Easy-mode centre post: blocks straight-down-the-middle drains while the flippers rest.
+    void BuildCenterPost()
+    {
+        var post = Cyl("CenterPost", new Vector3(0f, 0.3f, -8.55f), 0.28f, 0.3f, Mat("post", Palette.Rails));
+        post.GetComponent<Collider>().sharedMaterial = wallPhys;
+        var capMat = NewLit(Palette.Shadow, 0.6f, 0f, Palette.Accent);
+        var cap = Cyl("CenterPostCap", new Vector3(0f, 0.62f, -8.55f), 0.3f, 0.03f, capMat);
+        Destroy(cap);
+        AddGlow(cap, capMat, Palette.Accent, 1.4f, ambient: true);
     }
 
     void BuildPlungerAndDrain()
@@ -634,6 +647,13 @@ public class TableBuilder
             var rb = t.AddComponent<Rigidbody>();
             rb.isKinematic = true;
             DropTargets.Add(t.AddComponent<DropTarget>());
+
+            // Insert lamp in front of each target: lit while the target is still standing (the goal).
+            var lampMat = NewLit(Palette.Playfield, 0.9f, 0f, Palette.Secondary);
+            var lamp = Box("TargetLamp", new Vector3(3.2f, 0.003f, z), new Vector3(0.32f, 0.004f, 0.32f), lampMat);
+            lamp.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
+            Destroy(lamp);
+            TargetLamps.Add(AddGlow(lamp, lampMat, Palette.Secondary, 1.2f, ambient: false));
         }
     }
 

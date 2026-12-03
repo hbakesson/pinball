@@ -15,12 +15,12 @@ public class PinballGame : MonoBehaviour
 
     [Header("Rules")]
     public int ballsPerGame = 3;
-    public float ballSaveSeconds = 6f;
+    public float ballSaveSeconds = 10f;
     public float multiballSaveSeconds = 10f;
     public int maxBalls = 3;
 
     [Header("Physics feel")]
-    public Vector3 gravity = new(0f, -24f, -9.5f);   // heavier, faster table than the first pass
+    public Vector3 gravity = new(0f, -24f, -8f);     // weighty, with a little more reaction time
     public float flipperSpeed = 2400f;                // degrees per second
     public float bumperKick = 15f;
     public float slingKick = 12f;
@@ -36,6 +36,10 @@ public class PinballGame : MonoBehaviour
     public int jackpotPoints = 25000;
     public int dropBankBonus = 3000;
     public int maxMultiplier = 5;
+    public int skillShotPoints = 15000;
+    public int comboPoints = 2500;
+    public float comboWindow = 4f;
+    public int[] extraBallAt = { 75000, 200000, 400000 };
 
     public GameState State { get; private set; } = GameState.Title;
     public int ScoreValue { get; private set; }
@@ -60,6 +64,18 @@ public class PinballGame : MonoBehaviour
     float ballSaveUntil = -1f;
     bool ballSaveArmed, draining, multiballStarting;
     float lastNudge = -10f;
+    // skill shot / combos / extra balls / goal hint
+    int skillLane;
+    bool skillArmed;
+    float skillUntil = -1f;
+    int combo;
+    float lastShotTime = -10f;
+    int extraBalls, nextExtra;
+    string lastGoal;
+    public int Combo => combo;
+    public int ExtraBalls => extraBalls;
+    public bool SkillShotArmed => skillArmed;
+    public int SkillLane => skillLane;
     int pauseIndex;
     Transform focus;
     CinemachineCamera gameCam, titleCam;
@@ -344,6 +360,10 @@ public class PinballGame : MonoBehaviour
         displayedScore = 0f;
         Multiplier = 1;
         BallNumber = 1;
+        combo = 0;
+        lastShotTime = -10f;
+        extraBalls = 0;
+        nextExtra = 0;
         SetRampLit(false);
         foreach (var r in Table.Rollovers) r.SetLit(false);
         foreach (var t in Table.DropTargets) t.Raise();
@@ -382,6 +402,7 @@ public class PinballGame : MonoBehaviour
         draining = false;
         ballSaveArmed = true;
         ballSaveUntil = -1f;
+        ArmSkillShot();
         Ui.Message($"BALL {BallNumber}", Palette.Light, 0.6f);
     }
 
@@ -414,6 +435,7 @@ public class PinballGame : MonoBehaviour
                 ballSaveArmed = false;
                 ballSaveUntil = Time.time + ballSaveSeconds;
             }
+            if (skillArmed && skillUntil < 0f) skillUntil = Time.time + 5f;
             return;
         }
     }
@@ -470,6 +492,15 @@ public class PinballGame : MonoBehaviour
         Music.I?.Dip();
         yield return new WaitForSeconds(1.6f);
         if (State != GameState.Playing) yield break;
+        if (extraBalls > 0)
+        {
+            extraBalls--;
+            Ui.Message("SHOOT AGAIN", Palette.Accent, 1f);
+            Sfx.I.Play(Sfx.I.Saved, 1f, 0f);
+            RefreshHud();
+            ServeBall();
+            yield break;
+        }
         BallNumber++;
         if (BallNumber > ballsPerGame) EndGame();
         else { RefreshHud(); ServeBall(); }
@@ -486,6 +517,7 @@ public class PinballGame : MonoBehaviour
             PlayerPrefs.Save();
         }
         ResetBalls();
+        EndSkillShot();
         Music.I?.SetMood(Music.Mood.Ended);
         Ui.Show(State);
         Ui.EndScore.text = ScoreValue.ToString("N0");
@@ -560,6 +592,7 @@ public class PinballGame : MonoBehaviour
 
         if (Table.Plunger) Ui.PowerFill.localScale = new Vector3(1f, Table.Plunger.Charge, 1f);
         if (shootAgainLamp) shootAgainLamp.SetIdle(Time.time < ballSaveUntil ? (Mathf.PingPong(Time.time * 4f, 1f) * 3f + 0.5f) : 0.25f);
+        UpdateGuidance();
         if (Table.RampLamp) Table.RampLamp.SetIdle(RampLit || Multiball ? Mathf.PingPong(Time.time * (Multiball ? 6f : 3f), 1f) * 4f + 0.4f : 0.2f);
     }
 
@@ -703,6 +736,19 @@ public class PinballGame : MonoBehaviour
     public void OnRollover(Rollover r)
     {
         if (State != GameState.Playing) return;
+        if (skillArmed && skillUntil > 0f)
+        {
+            bool hit = r.index == skillLane && Time.time < skillUntil;
+            EndSkillShot();
+            if (hit)
+            {
+                ScoreValue += skillShotPoints * Multiplier;
+                Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 1.1f);
+                Ui.Flash(Palette.Accent, 0.6f, 0.12f);
+                Ui.Message($"SKILL SHOT  {skillShotPoints * Multiplier:N0}", Palette.Accent, 1.2f);
+                Effects.Confetti(r.transform.position, 40);
+            }
+        }
         if (!r.lit)
         {
             r.SetLit(true);
@@ -736,6 +782,11 @@ public class PinballGame : MonoBehaviour
 
     public void OnFlipperPressed(bool left)
     {
+        if (skillArmed && skillUntil < 0f)
+        {
+            int n = Table.Rollovers.Count;
+            skillLane = (skillLane + (left ? n - 1 : 1)) % n;
+        }
         // Lane change: rotate the lit rollover pattern with the flippers.
         var rs = Table.Rollovers;
         if (rs.Count < 2) return;
@@ -755,6 +806,7 @@ public class PinballGame : MonoBehaviour
 
     IEnumerator DropBankComplete()
     {
+        RegisterShot(new Vector3(3.3f, 0.5f, 0.4f));
         ScoreValue += dropBankBonus * Multiplier;
         Sfx.I.Play(Sfx.I.Sting, 0.9f, 0f, 1.12f);
         Ui.Flash(Palette.Secondary, 0.4f, 0.1f);
@@ -774,6 +826,7 @@ public class PinballGame : MonoBehaviour
     {
         if (State != GameState.Playing || !active.Contains(b)) return;
         StartCoroutine(HabitrailRide(b));
+        RegisterShot(b.position);
 
         if (Multiball)
         {
@@ -857,9 +910,103 @@ public class PinballGame : MonoBehaviour
 
     void SetMultiballMusic(bool on) => Music.I?.SetMood(on ? Music.Mood.Multiball : Music.Mood.Play);
 
+    public void OnOrbitShot(Vector3 at)
+    {
+        if (State != GameState.Playing) return;
+        Score(1000, at, Palette.Primary, 0.02f);
+        RegisterShot(at);
+    }
+
+    // Combos: major shots (ramp, orbit, target bank) chained within the window.
+    void RegisterShot(Vector3 at)
+    {
+        if (State != GameState.Playing) return;
+        combo = Time.time - lastShotTime <= comboWindow ? combo + 1 : 1;
+        lastShotTime = Time.time;
+        if (combo >= 2)
+        {
+            int pts = comboPoints * combo * Multiplier;
+            ScoreValue += pts;
+            Sfx.I.Play(Sfx.I.Sting, 0.8f, 0f, 1f + 0.06f * Mathf.Min(combo, 6));
+            Ui.Message($"COMBO x{combo}  +{pts:N0}", Palette.Primary, 0.9f);
+            Effects.Burst(at, Palette.Primary, 24, 4f);
+        }
+    }
+
+    void ArmSkillShot()
+    {
+        skillArmed = true;
+        skillUntil = -1f;
+        skillLane = Random.Range(0, Table.Rollovers.Count);
+    }
+
+    void EndSkillShot()
+    {
+        skillArmed = false;
+        foreach (var r in Table.Rollovers) r.SetLit(r.lit);   // restore normal lamp states
+    }
+
+    void UpdateGuidance()
+    {
+        if (State != GameState.Playing) return;
+
+        // Skill shot: the chosen lane blinks until the window closes.
+        if (skillArmed)
+        {
+            if (skillUntil > 0f && Time.time > skillUntil) EndSkillShot();
+            else
+                for (int i = 0; i < Table.Rollovers.Count; i++)
+                {
+                    var r = Table.Rollovers[i];
+                    if (i == skillLane) r.glow.SetIdle(Mathf.PingPong(Time.time * 5f, 1f) * 5f);
+                    else r.SetLit(r.lit);
+                }
+        }
+
+        // Target lamps: blink while the bank is the current goal, off once a target is down.
+        int down = 0;
+        for (int i = 0; i < Table.DropTargets.Count; i++)
+        {
+            bool isDown = Table.DropTargets[i].Down;
+            if (isDown) down++;
+            if (i < Table.TargetLamps.Count)
+                Table.TargetLamps[i].SetIdle(isDown ? 0.15f : (!RampLit && !Multiball ? 0.6f + Mathf.PingPong(Time.time * 2.5f, 1f) * 2.2f : 0.8f));
+        }
+
+        // Extra ball thresholds
+        if (nextExtra < extraBallAt.Length && ScoreValue >= extraBallAt[nextExtra])
+        {
+            nextExtra++;
+            extraBalls++;
+            Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.85f);
+            Ui.Flash(Palette.Accent, 0.6f, 0.15f);
+            Ui.Message("EXTRA BALL", Palette.Accent, 1.4f);
+            RefreshHud();
+        }
+
+        // Goal hint: one clear next step.
+        string goal;
+        if (BallInLane && Ball.linearVelocity.sqrMagnitude < 1f && !Multiball)
+            goal = skillArmed ? "HOLD SPACE TO LAUNCH  -  AIM FOR THE FLASHING LANE (FLIPPERS MOVE IT)" : "HOLD SPACE TO LAUNCH";
+        else if (Multiball) goal = "MULTIBALL!  SHOOT THE RAMP FOR JACKPOTS";
+        else if (RampLit) goal = "SHOOT THE LIT RAMP TO START MULTIBALL";
+        else if (Mathf.FloorToInt(Time.time / 5f) % 2 == 0)
+            goal = $"KNOCK DOWN THE PINK TARGETS TO LIGHT THE RAMP   {down} / {Table.DropTargets.Count}";
+        else
+        {
+            int lit = 0; foreach (var r in Table.Rollovers) if (r.lit) lit++;
+            goal = Multiplier < maxMultiplier
+                ? $"LIGHT ALL TOP LANES FOR x{Multiplier + 1}   {lit} / {Table.Rollovers.Count}"
+                : "CHAIN RAMP AND ORBIT SHOTS FOR COMBOS";
+        }
+        if (goal != lastGoal) { lastGoal = goal; Ui.GoalText.text = goal; }
+    }
+
     void RefreshHud()
     {
-        Ui.BallText.text = $"BALL {Mathf.Min(BallNumber, ballsPerGame)} / {ballsPerGame}";
+        Ui.BallText.text = extraBalls > 0
+            ? $"BALL {Mathf.Min(BallNumber, ballsPerGame)} / {ballsPerGame}  +{extraBalls}"
+            : $"BALL {Mathf.Min(BallNumber, ballsPerGame)} / {ballsPerGame}";
         Ui.MultText.text = $"x{Multiplier}";
     }
 }

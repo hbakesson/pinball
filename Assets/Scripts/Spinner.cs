@@ -16,6 +16,7 @@ public class Spinner : MonoBehaviour
         float speed = Mathf.Abs(rb.linearVelocity.z);
         angularSpeed = Mathf.Max(angularSpeed, speed * spinPerSpeed) * Mathf.Sign(rb.linearVelocity.z == 0 ? 1 : rb.linearVelocity.z);
         PinballGame.I?.Effects.Burst(rb.position, Palette.Primary, 6, 2f);
+        if (rb.linearVelocity.z > 6f) PinballGame.I?.OnOrbitShot(rb.position);   // a real shot up the orbit
     }
 
     void Update()
