@@ -90,6 +90,7 @@ public class PinballGame : MonoBehaviour
         BuildPostFx();
 
         gameObject.AddComponent<Sfx>();
+        gameObject.AddComponent<Music>();
         QualitySettings.realtimeReflectionProbes = true;
 
         Table = new TableBuilder();
@@ -323,7 +324,7 @@ public class PinballGame : MonoBehaviour
         Time.timeScale = 1f;
         State = GameState.Title;
         titleCam.Priority = 20;
-        SetMultiballMusic(false);
+        Music.I?.SetMood(Music.Mood.Title);
         Ui.TitleBest.text = $"BEST  {HighScore:N0}";
         Ui.Show(State);
         ResetBalls();
@@ -466,6 +467,7 @@ public class PinballGame : MonoBehaviour
         Ui.Message("BALL LOST", Palette.Secondary, 0.8f);
         impulse.GenerateImpulse(new Vector3(0f, -0.25f, 0f));
         SetMultiballMusic(false);
+        Music.I?.Dip();
         yield return new WaitForSeconds(1.6f);
         if (State != GameState.Playing) yield break;
         BallNumber++;
@@ -484,6 +486,7 @@ public class PinballGame : MonoBehaviour
             PlayerPrefs.Save();
         }
         ResetBalls();
+        Music.I?.SetMood(Music.Mood.Ended);
         Ui.Show(State);
         Ui.EndScore.text = ScoreValue.ToString("N0");
         Ui.EndBest.text = $"BEST  {HighScore:N0}";
@@ -501,6 +504,7 @@ public class PinballGame : MonoBehaviour
         State = GameState.Paused;
         Time.timeScale = 0f;
         pauseIndex = 0;
+        Music.I?.SetMood(Music.Mood.Paused);
         Sfx.I.Play(Sfx.I.Click, 0.7f, 0f);
         Ui.Show(State);
         RefreshPause();
@@ -511,6 +515,7 @@ public class PinballGame : MonoBehaviour
         if (State != GameState.Paused) return;
         State = GameState.Playing;
         Time.timeScale = 1f;
+        SetMultiballMusic(Multiball);
         Ui.Show(State);
     }
 
@@ -850,7 +855,7 @@ public class PinballGame : MonoBehaviour
         }
     }
 
-    void SetMultiballMusic(bool on) => Sfx.I?.SetIntense(on);
+    void SetMultiballMusic(bool on) => Music.I?.SetMood(on ? Music.Mood.Multiball : Music.Mood.Play);
 
     void RefreshHud()
     {
