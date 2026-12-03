@@ -1,0 +1,206 @@
+using System.Collections;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+// Builds and drives all UI: gameplay HUD, title, pause/settings, game over, fades and flashes.
+// ScreenSpaceCamera canvas so the HUD shows up in every capture path.
+public class Hud : MonoBehaviour
+{
+    public TextMeshProUGUI ScoreText, BallText, MultText, MessageText;
+    public RectTransform PowerFill;
+    public GameObject HudRoot, TitleRoot, PauseRoot, EndRoot;
+    public TextMeshProUGUI TitleBest, PausePrompt, EndScore, EndBest, EndNewBest, EndBanner;
+    public TextMeshProUGUI[] PauseItems;
+    TextMeshProUGUI titlePrompt, endPrompt;
+    Image fade, flash;
+    Coroutine messageCo;
+
+    public void Build(Camera cam)
+    {
+        var canvas = gameObject.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        canvas.worldCamera = cam;
+        canvas.planeDistance = 1f;
+        var scaler = gameObject.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920, 1080);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        // ---- Gameplay HUD ----
+        HudRoot = Panel("HUD", transform);
+        var scoreLabel = Text(HudRoot.transform, "SCORE", 30, Palette.WithAlpha(Palette.Light, 0.7f), new Vector2(0.04f, 0.94f), TextAlignmentOptions.TopLeft);
+        scoreLabel.characterSpacing = 12f;
+        ScoreText = Text(HudRoot.transform, "0", 84, Palette.Accent, new Vector2(0.04f, 0.905f), TextAlignmentOptions.TopLeft);
+        BallText = Text(HudRoot.transform, "BALL 1", 40, Palette.Light, new Vector2(0.96f, 0.94f), TextAlignmentOptions.TopRight);
+        BallText.characterSpacing = 10f;
+        MultText = Text(HudRoot.transform, "x1", 64, Palette.Secondary, new Vector2(0.96f, 0.89f), TextAlignmentOptions.TopRight);
+        MessageText = Text(HudRoot.transform, "", 96, Palette.Accent, new Vector2(0.5f, 0.62f), TextAlignmentOptions.Center);
+        MessageText.characterSpacing = 8f;
+        MessageText.gameObject.SetActive(false);
+
+        // Plunger power meter (scaled bar, no sprite needed)
+        var meterBg = Rect(HudRoot.transform, "PowerBg", new Vector2(0.955f, 0.12f), new Vector2(26, 260), new Vector2(0.5f, 0f));
+        meterBg.gameObject.AddComponent<Image>().color = Palette.WithAlpha(Palette.Rails, 0.8f);
+        PowerFill = Rect(meterBg, "PowerFill", Vector2.zero, Vector2.zero, new Vector2(0.5f, 0f));
+        PowerFill.anchorMin = new Vector2(0f, 0f); PowerFill.anchorMax = new Vector2(1f, 1f);
+        PowerFill.offsetMin = new Vector2(4, 4); PowerFill.offsetMax = new Vector2(-4, -4);
+        PowerFill.gameObject.AddComponent<Image>().color = Palette.Secondary;
+        PowerFill.localScale = new Vector3(1f, 0f, 1f);
+        var pl = Text(HudRoot.transform, "POWER", 22, Palette.WithAlpha(Palette.Light, 0.6f), new Vector2(0.955f, 0.095f), TextAlignmentOptions.Center);
+        pl.characterSpacing = 10f;
+
+        // ---- Title ----
+        TitleRoot = Panel("Title", transform);
+        var tScrim = Rect(TitleRoot.transform, "Scrim", new Vector2(0.5f, 0.42f), new Vector2(3000, 640), new Vector2(0.5f, 0.5f));
+        tScrim.gameObject.AddComponent<Image>().color = Palette.WithAlpha(Palette.Shadow, 0.55f);
+        var title = Text(TitleRoot.transform, "PINPALL", 220, Palette.Accent, new Vector2(0.5f, 0.6f), TextAlignmentOptions.Center);
+        title.fontStyle = FontStyles.Bold | FontStyles.Italic;
+        title.characterSpacing = 14f;
+        title.outlineColor = Palette.Secondary;
+        title.outlineWidth = 0.22f;
+        titlePrompt = Text(TitleRoot.transform, "PRESS SPACE TO PLAY", 40, Palette.WithAlpha(Palette.Light, 0.75f), new Vector2(0.5f, 0.27f), TextAlignmentOptions.Center);
+        titlePrompt.characterSpacing = 18f;
+        TitleBest = Text(TitleRoot.transform, "BEST 0", 34, Palette.Primary, new Vector2(0.5f, 0.42f), TextAlignmentOptions.Center);
+        TitleBest.characterSpacing = 14f;
+        var help = Text(TitleRoot.transform, "FLIPPERS  SHIFT / Z  M / ARROWS     PLUNGER  HOLD SPACE     PAUSE  ESC", 24, Palette.WithAlpha(Palette.Light, 0.5f), new Vector2(0.5f, 0.07f), TextAlignmentOptions.Center);
+        help.characterSpacing = 8f;
+
+        // ---- Pause / settings ----
+        PauseRoot = Panel("Pause", transform);
+        var pScrim = Rect(PauseRoot.transform, "Scrim", new Vector2(0.5f, 0.5f), new Vector2(4000, 3000), new Vector2(0.5f, 0.5f));
+        pScrim.gameObject.AddComponent<Image>().color = Palette.WithAlpha(Palette.Shadow, 0.88f);
+        var pt = Text(PauseRoot.transform, "PAUSED", 120, Palette.Accent, new Vector2(0.5f, 0.74f), TextAlignmentOptions.Center);
+        pt.characterSpacing = 16f;
+        PauseItems = new TextMeshProUGUI[5];
+        for (int i = 0; i < PauseItems.Length; i++)
+        {
+            PauseItems[i] = Text(PauseRoot.transform, "", 44, Palette.Light, new Vector2(0.5f, 0.56f - i * 0.075f), TextAlignmentOptions.Center);
+            PauseItems[i].characterSpacing = 10f;
+        }
+        PausePrompt = Text(PauseRoot.transform, "UP / DOWN  SELECT     LEFT / RIGHT  ADJUST     ENTER  CONFIRM", 24, Palette.WithAlpha(Palette.Light, 0.5f), new Vector2(0.5f, 0.12f), TextAlignmentOptions.Center);
+        PausePrompt.characterSpacing = 8f;
+
+        // ---- Game over ----
+        EndRoot = Panel("End", transform);
+        var eScrim = Rect(EndRoot.transform, "Scrim", new Vector2(0.5f, 0.5f), new Vector2(4000, 3000), new Vector2(0.5f, 0.5f));
+        eScrim.gameObject.AddComponent<Image>().color = Palette.WithAlpha(Palette.Shadow, 0.7f);
+        EndBanner = Text(EndRoot.transform, "GAME OVER", 150, Palette.Secondary, new Vector2(0.5f, 0.7f), TextAlignmentOptions.Center);
+        EndBanner.characterSpacing = 12f;
+        EndScore = Text(EndRoot.transform, "0", 110, Palette.Accent, new Vector2(0.5f, 0.52f), TextAlignmentOptions.Center);
+        EndBest = Text(EndRoot.transform, "BEST 0", 38, Palette.Primary, new Vector2(0.5f, 0.41f), TextAlignmentOptions.Center);
+        EndBest.characterSpacing = 14f;
+        EndNewBest = Text(EndRoot.transform, "NEW HIGH SCORE", 46, Palette.Accent, new Vector2(0.5f, 0.34f), TextAlignmentOptions.Center);
+        EndNewBest.characterSpacing = 16f;
+        endPrompt = Text(EndRoot.transform, "SPACE  PLAY AGAIN      ESC  TITLE", 36, Palette.WithAlpha(Palette.Light, 0.75f), new Vector2(0.5f, 0.2f), TextAlignmentOptions.Center);
+        endPrompt.characterSpacing = 14f;
+
+        // ---- Overlays ----
+        flash = Rect(transform, "Flash", new Vector2(0.5f, 0.5f), new Vector2(4000, 3000), new Vector2(0.5f, 0.5f)).gameObject.AddComponent<Image>();
+        flash.color = Palette.WithAlpha(Palette.Accent, 0f);
+        flash.raycastTarget = false;
+        fade = Rect(transform, "Fade", new Vector2(0.5f, 0.5f), new Vector2(4000, 3000), new Vector2(0.5f, 0.5f)).gameObject.AddComponent<Image>();
+        fade.color = Palette.WithAlpha(Palette.Shadow, 1f);
+        fade.raycastTarget = false;
+    }
+
+    void Update()
+    {
+        float pulse = 0.5f + 0.5f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * Mathf.PI * 2f / 1.6f));
+        if (titlePrompt) titlePrompt.alpha = pulse * 0.75f + 0.1f;
+        if (endPrompt) endPrompt.alpha = pulse * 0.75f + 0.1f;
+    }
+
+    public void Show(GameState s)
+    {
+        HudRoot.SetActive(s == GameState.Playing || s == GameState.Paused);
+        TitleRoot.SetActive(s == GameState.Title);
+        PauseRoot.SetActive(s == GameState.Paused);
+        EndRoot.SetActive(s == GameState.Ended);
+    }
+
+    public IEnumerator FadeIn(float d = 0.3f) => Ease.Tween(d, t => SetAlpha(fade, 1f - t), Ease.OutCubic);
+    public IEnumerator FadeOut(float d = 0.3f) => Ease.Tween(d, t => SetAlpha(fade, t), Ease.OutCubic);
+
+    public void Flash(Color c, float alpha = 0.6f, float d = 0.12f)
+    {
+        flash.color = Palette.WithAlpha(c, alpha);
+        StartCoroutine(Ease.Tween(d, t => SetAlpha(flash, alpha * (1f - t)), Ease.OutCubic));
+    }
+
+    public void Message(string text, Color c, float hold = 1.1f)
+    {
+        if (messageCo != null) StopCoroutine(messageCo);
+        messageCo = StartCoroutine(MessageRoutine(text, c, hold));
+    }
+
+    IEnumerator MessageRoutine(string text, Color c, float hold)
+    {
+        MessageText.gameObject.SetActive(true);
+        MessageText.text = text;
+        MessageText.color = c;
+        MessageText.alpha = 1f;
+        var tr = MessageText.rectTransform;
+        yield return Ease.Tween(0.35f, t => tr.localScale = Vector3.one * Mathf.LerpUnclamped(0f, 1f, t), Ease.OutBack);
+        yield return new WaitForSecondsRealtime(hold);
+        yield return Ease.Tween(0.2f, t => { tr.localScale = Vector3.one * (1f - t); MessageText.alpha = 1f - t; }, Ease.OutCubic);
+        MessageText.gameObject.SetActive(false);
+    }
+
+    public IEnumerator PopBanner(RectTransform tr)
+    {
+        tr.localScale = Vector3.zero;
+        yield return Ease.Tween(0.35f, t => tr.localScale = Vector3.one * Mathf.LerpUnclamped(0f, 1f, t), Ease.OutBack);
+    }
+
+    public void Punch(RectTransform tr, float amount = 0.12f)
+    {
+        StartCoroutine(Ease.Tween(0.18f, t => tr.localScale = Vector3.one * (1f + amount * (1f - t)), Ease.OutCubic));
+    }
+
+    static void SetAlpha(Image img, float a) { var c = img.color; c.a = a; img.color = c; }
+
+    // ---------- builders ----------
+    static GameObject Panel(string name, Transform parent)
+    {
+        var rt = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+        rt.SetParent(parent, false);
+        rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+        rt.offsetMin = rt.offsetMax = Vector2.zero;
+        return rt.gameObject;
+    }
+
+    static RectTransform Rect(Transform parent, string name, Vector2 anchor, Vector2 size, Vector2 pivot)
+    {
+        var rt = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+        rt.SetParent(parent, false);
+        rt.anchorMin = rt.anchorMax = anchor;
+        rt.pivot = pivot;
+        rt.sizeDelta = size;
+        rt.anchoredPosition = Vector2.zero;
+        return rt;
+    }
+
+    static TextMeshProUGUI Text(Transform parent, string text, float size, Color color, Vector2 anchor, TextAlignmentOptions align)
+    {
+        var pivot = align switch
+        {
+            TextAlignmentOptions.TopLeft => new Vector2(0f, 1f),
+            TextAlignmentOptions.TopRight => new Vector2(1f, 1f),
+            _ => new Vector2(0.5f, 0.5f),
+        };
+        var rt = Rect(parent, "Text", anchor, new Vector2(1800, size * 1.4f), pivot);
+        var t = rt.gameObject.AddComponent<TextMeshProUGUI>();
+        t.text = text;
+        t.fontSize = size;
+        t.color = color;
+        t.alignment = align;
+        t.fontStyle = FontStyles.Bold;
+        t.characterSpacing = 4f;
+        t.textWrappingMode = TextWrappingModes.NoWrap;
+        t.raycastTarget = false;
+        t.outlineWidth = 0.18f;
+        t.outlineColor = Palette.Shadow;
+        return t;
+    }
+}

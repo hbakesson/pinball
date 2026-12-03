@@ -1,0 +1,467 @@
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+// Builds the whole pinball table from code. Table space: playfield surface at y = 0,
+// x in [-5, 5] (plunger lane x in [4.2, 5]), z in [-10.3, 10] (player end at -Z).
+public class TableBuilder
+{
+    public const float WallHeight = 0.7f;
+    public static readonly Vector3 BallSpawn = new(4.64f, 0.26f, -9.6f);
+
+    public Transform Root;
+    public Plunger Plunger;
+    public readonly List<Rollover> Rollovers = new();
+    public readonly List<Glow> AmbientGlows = new();
+
+    PhysicsMaterial wallPhys, flipperPhys, floorPhys;
+    readonly Dictionary<string, Material> mats = new();
+    static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
+
+    public static Material NewLit(Color baseColor, float smoothness = 0.5f, float metallic = 0f, Color? emission = null)
+    {
+        var src = GraphicsSettings.currentRenderPipeline ? GraphicsSettings.currentRenderPipeline.defaultMaterial : null;
+        var m = src ? new Material(src) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
+        m.SetColor(BaseColorId, baseColor);
+        m.SetFloat("_Smoothness", smoothness);
+        m.SetFloat("_Metallic", metallic);
+        if (emission.HasValue)
+        {
+            m.EnableKeyword("_EMISSION");
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            m.SetColor(EmissionId, emission.Value);
+        }
+        return m;
+    }
+
+    Material Mat(string key, Color c, float smooth = 0.5f, float metal = 0f, Color? emission = null)
+    {
+        if (!mats.TryGetValue(key, out var m)) mats[key] = m = NewLit(c, smooth, metal, emission);
+        return m;
+    }
+
+    public void Build(Transform parent)
+    {
+        Root = new GameObject("Table").transform;
+        Root.SetParent(parent, false);
+
+        wallPhys = new PhysicsMaterial("Wall") { bounciness = 0.45f, dynamicFriction = 0.05f, staticFriction = 0.05f, bounceCombine = PhysicsMaterialCombine.Maximum, frictionCombine = PhysicsMaterialCombine.Minimum };
+        floorPhys = new PhysicsMaterial("Floor") { bounciness = 0f, dynamicFriction = 0.02f, staticFriction = 0.02f, bounceCombine = PhysicsMaterialCombine.Minimum, frictionCombine = PhysicsMaterialCombine.Minimum };
+        flipperPhys = new PhysicsMaterial("Flipper") { bounciness = 0.15f, dynamicFriction = 0.25f, staticFriction = 0.25f, bounceCombine = PhysicsMaterialCombine.Average, frictionCombine = PhysicsMaterialCombine.Average };
+
+        BuildCabinet();
+        BuildPlayfieldArt();
+        BuildWalls();
+        BuildSlingshots();
+        BuildBumpers();
+        BuildTopLanes();
+        BuildFlippers();
+        BuildPlungerAndDrain();
+        BuildGlass();
+    }
+
+    // ---------------- structure ----------------
+
+    void BuildCabinet()
+    {
+        // Playfield surface
+        var floor = Box("Playfield", new Vector3(0f, -0.1f, -0.15f), new Vector3(10.4f, 0.2f, 20.6f), Mat("playfield", Palette.Playfield, 0.88f, 0.1f));
+        floor.GetComponent<Collider>().sharedMaterial = floorPhys;
+
+        // Cabinet body + side rails framing the table
+        var body = Mat("cabinet", Palette.Rails, 0.35f, 0.2f);
+        Destroy(Box("CabinetBase", new Vector3(0f, -0.9f, -0.15f), new Vector3(11.6f, 1.4f, 21.8f), body));
+        Destroy(Box("RailL", new Vector3(-5.6f, 0.25f, -0.15f), new Vector3(0.8f, 1.2f, 21.8f), body));
+        Destroy(Box("RailR", new Vector3(5.6f, 0.25f, -0.15f), new Vector3(0.8f, 1.2f, 21.8f), body));
+        Destroy(Box("RailBottom", new Vector3(0f, 0.25f, -10.85f), new Vector3(12f, 1.2f, 0.7f), body));
+
+        // Rail glow strips along the cabinet edges
+        var glowMat = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Primary);
+        foreach (var x in new[] { -5.6f, 5.6f })
+        {
+            var strip = Box("RailGlow", new Vector3(x, 0.87f, -0.15f), new Vector3(0.08f, 0.04f, 21.6f), glowMat);
+            Destroy(strip);
+            AddGlow(strip, glowMat, Palette.Primary, 1.6f, ambient: true);
+        }
+
+        // Backbox with the marquee
+        Destroy(Box("Backbox", new Vector3(0f, 2.2f, 11.3f), new Vector3(11.6f, 4.6f, 1.2f), body));
+        var marqueeMat = NewLit(Palette.Shadow, 0.9f, 0f, Palette.Props * 0.4f);
+        Destroy(Box("MarqueePanel", new Vector3(0f, 2.6f, 10.68f), new Vector3(10.4f, 3.2f, 0.05f), marqueeMat));
+
+        var title = new GameObject("MarqueeText").AddComponent<TextMeshPro>();
+        title.transform.SetParent(Root, false);
+        title.transform.localPosition = new Vector3(0f, 2.75f, 10.6f);
+        title.transform.localRotation = Quaternion.Euler(0f, 0f, 0f);
+        title.text = "PINPALL";
+        title.fontSize = 16f;
+        title.fontStyle = FontStyles.Bold | FontStyles.Italic;
+        title.characterSpacing = 6f;
+        title.alignment = TextAlignmentOptions.Center;
+        title.rectTransform.sizeDelta = new Vector2(10f, 3f);
+        title.color = Palette.Accent;
+        title.outlineWidth = 0.2f;
+        title.outlineColor = Palette.Secondary;
+
+        // Floor under the cabinet
+        Destroy(Box("Ground", new Vector3(0f, -1.7f, 0f), new Vector3(80f, 0.2f, 80f), Mat("ground", Palette.Shadow, 0.2f)));
+    }
+
+    void BuildPlayfieldArt()
+    {
+        // Inlay rings under bumpers and chevrons pointing up-table: low emissive violet.
+        var inlay = NewLit(Palette.Playfield, 0.9f, 0f, Palette.Props);
+        foreach (var p in new[] { new Vector2(-1.5f, 3.3f), new Vector2(1.3f, 3.3f), new Vector2(-0.1f, 5.2f) })
+        {
+            var ring = Cyl("Inlay", new Vector3(p.x, 0.002f, p.y), 1.5f, 0.004f, inlay);
+            Destroy(ring);
+            AddGlow(ring, inlay, Palette.Props, 0.45f, ambient: true);
+        }
+
+        var chev = NewLit(Palette.Playfield, 0.9f, 0f, Palette.Secondary);
+        for (int i = 0; i < 4; i++)
+        {
+            float z = -5.6f + i * 1.25f;
+            foreach (var side in new[] { -1f, 1f })
+            {
+                var c = Box("Chevron", new Vector3(side * 0.28f - 0.1f, 0.003f, z), new Vector3(0.7f, 0.004f, 0.14f), chev);
+                c.transform.localRotation = Quaternion.Euler(0f, side * 35f, 0f); // arms form a "^" pointing up-table
+                Destroy(c);
+                var g = AddGlow(c, chev, Palette.Secondary, 0.35f + i * 0.12f, ambient: true);
+                g.decay = 4f;
+            }
+        }
+
+        // Center "shoot again" lamp between the flippers
+        var lamp = NewLit(Palette.Playfield, 0.9f, 0f, Palette.Accent);
+        var l = Cyl("ShootAgainLamp", new Vector3(0f, 0.003f, -8.9f), 0.45f, 0.004f, lamp);
+        Destroy(l);
+        AddGlow(l, lamp, Palette.Accent, 0.3f, ambient: false).name = "ShootAgainLamp";
+    }
+
+    void BuildWalls()
+    {
+        var wall = Mat("wall", Palette.Rails, 0.6f, 0.3f);
+        var cap = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Primary);
+
+        var outer = new List<Vector2> { new(-5.1f, -10.3f), new(-5.1f, 5f) };
+        const int arcSegs = 22;
+        for (int i = 1; i < arcSegs; i++)
+        {
+            float a = Mathf.PI - Mathf.PI * i / arcSegs;
+            outer.Add(new Vector2(Mathf.Cos(a) * 5.1f, 5f + Mathf.Sin(a) * 5.1f));
+        }
+        outer.Add(new Vector2(5.1f, 5f));
+        outer.Add(new Vector2(5.1f, -10.3f));
+        Polyline("Outer", outer, 0.2f, wall, cap, Palette.Primary);
+
+        Polyline("Bottom", new List<Vector2> { new(-5.1f, -10.3f), new(5.1f, -10.3f) }, 0.2f, wall, null, default);
+        Polyline("LaneWall", new List<Vector2> { new(4.2f, -10.3f), new(4.2f, 4.3f) }, 0.15f, wall, cap, Palette.Primary);
+
+        var guide = NewLit(Palette.Rails, 0.6f, 0.3f);
+        var guideCap = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Props);
+        Polyline("GuideL", new List<Vector2> { new(-5.0f, -4.8f), new(-2.2f, -7.25f) }, 0.2f, guide, guideCap, Palette.Props);
+        Polyline("GuideR", new List<Vector2> { new(4.2f, -4.8f), new(2.2f, -7.25f) }, 0.2f, guide, guideCap, Palette.Props);
+    }
+
+    void BuildSlingshots()
+    {
+        // Lower edges run parallel to the guides, leaving a ball-wide inlane that feeds the flippers.
+        Sling("SlingL", new Vector2(-3.67f, -3.2f), new Vector2(-3.67f, -4.9f), new Vector2(-2.37f, -6.04f));
+        Sling("SlingR", new Vector2(3.08f, -3.3f), new Vector2(3.08f, -4.9f), new Vector2(2.18f, -6.01f));
+    }
+
+    void Sling(string name, Vector2 a, Vector2 b, Vector2 c)
+    {
+        var back = Mat("slingBack", Palette.Rails, 0.6f, 0.3f);
+        Polyline(name + "Back", new List<Vector2> { a, b, c }, 0.18f, back, null, default);
+
+        // Kicker face a -> c
+        var face = NewLit(Palette.Shadow, 0.6f, 0f, Palette.Secondary);
+        var seg = Segment(name + "Kicker", a, c, 0.2f, WallHeight * 0.85f, face);
+        seg.GetComponent<Collider>().sharedMaterial = wallPhys;
+        AddGlow(seg, face, Palette.Secondary, 1.4f, ambient: false);
+
+        var dir = (c - a).normalized;
+        var n = new Vector2(-dir.y, dir.x);
+        var center = (a + b + c) / 3f;
+        if (Vector2.Dot(n, (a + c) * 0.5f - center) < 0f) n = -n; // point away from the triangle
+        var s = seg.AddComponent<Slingshot>();
+        s.kickDir = new Vector3(n.x, 0f, n.y);
+
+        // Triangle cap so it reads as a solid piece
+        var capMat = Mat("slingCap", Palette.Rails, 0.7f, 0.2f);
+        var capGo = new GameObject(name + "Cap");
+        capGo.transform.SetParent(Root, false);
+        capGo.AddComponent<MeshFilter>().sharedMesh = Prism(new[] { a, b, c }, WallHeight * 0.8f, WallHeight * 0.85f);
+        capGo.AddComponent<MeshRenderer>().sharedMaterial = capMat;
+    }
+
+    void BuildBumpers()
+    {
+        var bodyMat = Mat("bumperBody", Palette.Rails, 0.7f, 0.5f);
+        var positions = new[] { new Vector2(-1.5f, 3.3f), new Vector2(1.3f, 3.3f), new Vector2(-0.1f, 5.2f) };
+        foreach (var p in positions)
+        {
+            var root = Cyl("PopBumper", new Vector3(p.x, 0.3f, p.y), 1.0f, 0.3f, bodyMat);
+            root.GetComponent<Collider>().sharedMaterial = wallPhys;
+            var capMat = NewLit(Palette.Shadow, 0.8f, 0f, Palette.Primary);
+            var capGo = Cyl("Cap", Vector3.zero, 0.85f, 0.08f, capMat);
+            capGo.transform.SetParent(root.transform, false);
+            capGo.transform.localPosition = new Vector3(0f, 1.15f, 0f);
+            capGo.transform.localScale = new Vector3(0.85f, 0.2f, 0.85f);
+            Destroy(capGo);
+            AddGlow(capGo, capMat, Palette.Primary, 1.8f, ambient: false);
+
+            var skirt = NewLit(Palette.Shadow, 0.8f, 0f, Palette.Secondary);
+            var skirtGo = Cyl("Skirt", Vector3.zero, 1.15f, 0.02f, skirt);
+            skirtGo.transform.SetParent(root.transform, false);
+            skirtGo.transform.localPosition = new Vector3(0f, -0.9f, 0f);
+            skirtGo.transform.localScale = new Vector3(1.15f, 0.05f, 1.15f);
+            Destroy(skirtGo);
+            AddGlow(skirtGo, skirt, Palette.Secondary, 0.9f, ambient: true);
+
+            root.AddComponent<PopBumper>();
+        }
+    }
+
+    void BuildTopLanes()
+    {
+        var post = Mat("post", Palette.Rails, 0.6f, 0.3f);
+        var postCap = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Props);
+        foreach (var x in new[] { -1.8f, -0.6f, 0.6f, 1.8f })
+            Polyline("LanePost", new List<Vector2> { new(x, 7.3f), new(x, 8.4f) }, 0.12f, post, postCap, Palette.Props);
+
+        int i = 0;
+        foreach (var x in new[] { -1.2f, 0f, 1.2f })
+        {
+            var lampMat = NewLit(Palette.Playfield, 0.9f, 0f, Palette.Accent);
+            var lamp = Cyl("LaneLamp", new Vector3(x, 0.003f, 7.85f), 0.42f, 0.004f, lampMat);
+            Destroy(lamp);
+            var glow = AddGlow(lamp, lampMat, Palette.Accent, 0.25f, ambient: false);
+
+            var trig = new GameObject("Rollover" + i);
+            trig.transform.SetParent(Root, false);
+            trig.transform.localPosition = new Vector3(x, 0.3f, 7.85f);
+            var bc = trig.AddComponent<BoxCollider>();
+            bc.isTrigger = true;
+            bc.size = new Vector3(0.6f, 0.6f, 0.5f);
+            var r = trig.AddComponent<Rollover>();
+            r.index = i++;
+            r.glow = glow;
+            r.SetLit(false);
+            Rollovers.Add(r);
+        }
+    }
+
+    void BuildFlippers()
+    {
+        var mesh = FlipperMesh(1.75f, 0.26f, 0.12f, 0.04f, 0.42f);
+        var mat = NewLit(Palette.Light, 0.85f, 0.2f, Palette.Secondary);
+        foreach (var left in new[] { true, false })
+        {
+            var go = new GameObject(left ? "FlipperL" : "FlipperR");
+            go.transform.SetParent(Root, false);
+            go.transform.localPosition = new Vector3(left ? -1.95f : 1.95f, 0f, -7.45f);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            var mc = go.AddComponent<MeshCollider>();
+            mc.sharedMesh = mesh;
+            mc.convex = true;
+            mc.sharedMaterial = flipperPhys;
+            var rb = go.AddComponent<Rigidbody>();
+            rb.isKinematic = true;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            var f = go.AddComponent<Flipper>();
+            f.isLeft = left;
+
+            // Pivot cap
+            var pivot = Cyl("Pivot", go.transform.position + Vector3.up * 0.44f, 0.22f, 0.03f, Mat("post", Palette.Rails));
+            Destroy(pivot);
+        }
+    }
+
+    void BuildPlungerAndDrain()
+    {
+        var plungerGo = new GameObject("Plunger");
+        plungerGo.transform.SetParent(Root, false);
+        var rodMat = NewLit(Palette.Light, 0.9f, 0.6f, Palette.Secondary * 0.6f);
+        var rod = Box("Rod", new Vector3(4.64f, 0.25f, -10.1f), new Vector3(0.3f, 0.3f, 0.2f), rodMat);
+        rod.transform.SetParent(plungerGo.transform, true);
+        rod.GetComponent<Collider>().sharedMaterial = wallPhys;
+        Plunger = plungerGo.AddComponent<Plunger>();
+        Plunger.rod = rod.transform;
+
+        var drain = new GameObject("Drain");
+        drain.transform.SetParent(Root, false);
+        drain.transform.localPosition = new Vector3(-0.4f, 0.3f, -9.75f);
+        var bc = drain.AddComponent<BoxCollider>();
+        bc.isTrigger = true;
+        bc.size = new Vector3(9.2f, 1f, 0.9f);
+        drain.AddComponent<Drain>();
+    }
+
+    void BuildGlass()
+    {
+        var glass = new GameObject("Glass");
+        glass.transform.SetParent(Root, false);
+        glass.transform.localPosition = new Vector3(0f, 0.62f + 0.05f, 0f);
+        var bc = glass.AddComponent<BoxCollider>();
+        bc.size = new Vector3(10.4f, 0.1f, 21f);
+    }
+
+    // ---------------- helpers ----------------
+
+    Glow AddGlow(GameObject go, Material m, Color c, float idle, bool ambient)
+    {
+        var g = go.AddComponent<Glow>();
+        g.Init(m, c, idle);
+        if (ambient) AmbientGlows.Add(g);
+        return g;
+    }
+
+    static void Destroy(GameObject go)
+    {
+        // Purely visual pieces: drop the primitive's collider.
+        var c = go.GetComponent<Collider>();
+        if (c) Object.Destroy(c);
+    }
+
+    GameObject Box(string name, Vector3 pos, Vector3 size, Material m)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        go.transform.SetParent(Root, false);
+        go.transform.localPosition = pos;
+        go.transform.localScale = size;
+        go.GetComponent<Renderer>().sharedMaterial = m;
+        return go;
+    }
+
+    GameObject Cyl(string name, Vector3 pos, float diameter, float halfHeight, Material m)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        go.name = name;
+        go.transform.SetParent(Root, false);
+        go.transform.localPosition = pos;
+        go.transform.localScale = new Vector3(diameter, halfHeight, diameter);
+        go.GetComponent<Renderer>().sharedMaterial = m;
+        // Cylinder primitive ships a capsule collider; swap for an accurate mesh collider.
+        var cap = go.GetComponent<CapsuleCollider>();
+        if (cap)
+        {
+            Object.DestroyImmediate(cap);
+            var mc = go.AddComponent<MeshCollider>();
+            mc.sharedMesh = go.GetComponent<MeshFilter>().sharedMesh;
+            mc.convex = true;
+        }
+        return go;
+    }
+
+    GameObject Segment(string name, Vector2 a, Vector2 b, float thickness, float height, Material m)
+    {
+        var mid = (a + b) * 0.5f;
+        var d = b - a;
+        var go = Box(name, new Vector3(mid.x, height * 0.5f, mid.y), new Vector3(thickness, height, d.magnitude), m);
+        go.transform.localRotation = Quaternion.LookRotation(new Vector3(d.x, 0f, d.y), Vector3.up);
+        return go;
+    }
+
+    void Polyline(string name, List<Vector2> pts, float thickness, Material wall, Material cap, Color capColor)
+    {
+        for (int i = 0; i < pts.Count - 1; i++)
+        {
+            var seg = Segment(name, pts[i], pts[i + 1], thickness, WallHeight, wall);
+            seg.GetComponent<Collider>().sharedMaterial = wallPhys;
+            if (cap)
+            {
+                var mid = (pts[i] + pts[i + 1]) * 0.5f;
+                var d = pts[i + 1] - pts[i];
+                var c = Box(name + "Glow", new Vector3(mid.x, WallHeight + 0.02f, mid.y), new Vector3(thickness * 0.45f, 0.04f, d.magnitude), cap);
+                c.transform.localRotation = Quaternion.LookRotation(new Vector3(d.x, 0f, d.y), Vector3.up);
+                Destroy(c);
+            }
+        }
+        // Rounded joints so the ball never catches on a seam
+        var joint = Mat("joint", Palette.Rails, 0.6f, 0.3f);
+        foreach (var p in pts)
+        {
+            var j = Cyl(name + "Joint", new Vector3(p.x, WallHeight * 0.5f, p.y), thickness, WallHeight * 0.5f, joint);
+            j.GetComponent<Collider>().sharedMaterial = wallPhys;
+        }
+        if (cap) { var g = AddGlowShared(cap, capColor); if (g) AmbientGlows.Add(g); }
+    }
+
+    readonly HashSet<Material> glowShared = new();
+    Glow AddGlowShared(Material cap, Color c)
+    {
+        // One Glow driver per shared cap material, so rail pulses stay cheap.
+        if (glowShared.Contains(cap)) return null;
+        glowShared.Add(cap);
+        var go = new GameObject("RailGlowDriver");
+        go.transform.SetParent(Root, false);
+        var g = go.AddComponent<Glow>();
+        g.Init(cap, c, 1.5f);
+        return g;
+    }
+
+    static Mesh FlipperMesh(float length, float r0, float r1, float y0, float y1)
+    {
+        var outline = new List<Vector2>();
+        const int n = 12;
+        for (int i = 0; i <= n; i++) // back arc around the pivot (90..270 deg)
+        {
+            float a = Mathf.PI * 0.5f + Mathf.PI * i / n;
+            outline.Add(new Vector2(Mathf.Cos(a) * r0, Mathf.Sin(a) * r0));
+        }
+        for (int i = 0; i <= n; i++) // tip arc (-90..90 deg)
+        {
+            float a = -Mathf.PI * 0.5f + Mathf.PI * i / n;
+            outline.Add(new Vector2(length + Mathf.Cos(a) * r1, Mathf.Sin(a) * r1));
+        }
+        // Outline is CCW in (x, y) where y maps to world z.
+        return Prism(outline.ToArray(), y0, y1);
+    }
+
+    // Extrude a convex 2D outline (x, z) between heights y0..y1 with flat normals.
+    static Mesh Prism(Vector2[] outline, float y0, float y1)
+    {
+        var verts = new List<Vector3>();
+        var tris = new List<int>();
+        int n = outline.Length;
+
+        // ensure CCW when viewed from above (+Y looking down: x right, z up)
+        float area = 0f;
+        for (int i = 0; i < n; i++) { var p = outline[i]; var q = outline[(i + 1) % n]; area += p.x * q.y - q.x * p.y; }
+        if (area < 0f) System.Array.Reverse(outline);
+
+        // top
+        int top = verts.Count;
+        foreach (var p in outline) verts.Add(new Vector3(p.x, y1, p.y));
+        for (int i = 1; i < n - 1; i++) { tris.Add(top); tris.Add(top + i + 1); tris.Add(top + i); }
+        // bottom
+        int bot = verts.Count;
+        foreach (var p in outline) verts.Add(new Vector3(p.x, y0, p.y));
+        for (int i = 1; i < n - 1; i++) { tris.Add(bot); tris.Add(bot + i); tris.Add(bot + i + 1); }
+        // sides
+        for (int i = 0; i < n; i++)
+        {
+            var p = outline[i]; var q = outline[(i + 1) % n];
+            int s = verts.Count;
+            verts.Add(new Vector3(p.x, y0, p.y)); verts.Add(new Vector3(q.x, y0, q.y));
+            verts.Add(new Vector3(q.x, y1, q.y)); verts.Add(new Vector3(p.x, y1, p.y));
+            tris.Add(s); tris.Add(s + 2); tris.Add(s + 1);
+            tris.Add(s); tris.Add(s + 3); tris.Add(s + 2);
+        }
+
+        var mesh = new Mesh();
+        mesh.SetVertices(verts);
+        mesh.SetTriangles(tris, 0);
+        mesh.RecalculateNormals();
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+}
