@@ -7,7 +7,7 @@ public static class ProceduralTextures
     // Table space covered by the playfield art (matches the playfield quad).
     public const float MinX = -5.2f, MaxX = 5.2f, MinZ = -10.45f, MaxZ = 10.15f;
 
-    static Texture2D playfieldAlbedo, playfieldGlow, brushedAlbedo, brushedNormal, carbonAlbedo, carbonNormal, soft, dirt;
+    static Texture2D playfieldAlbedo, playfieldGlow, brushedAlbedo, brushedNormal, carbonAlbedo, carbonNormal, soft, dirt, ring;
 
     public static Texture2D PlayfieldAlbedo { get { if (!playfieldAlbedo) PaintPlayfield(); return playfieldAlbedo; } }
     public static Texture2D PlayfieldGlow { get { if (!playfieldGlow) PaintPlayfield(); return playfieldGlow; } }
@@ -16,6 +16,7 @@ public static class ProceduralTextures
     public static Texture2D CarbonAlbedo { get { if (!carbonAlbedo) PaintCarbon(); return carbonAlbedo; } }
     public static Texture2D CarbonNormal { get { if (!carbonNormal) PaintCarbon(); return carbonNormal; } }
     public static Texture2D SoftDot { get { if (!soft) PaintSoft(); return soft; } }
+    public static Texture2D ShockRing { get { if (!ring) PaintRing(); return ring; } }
     public static Texture2D LensDirt { get { if (!dirt) PaintDirt(); return dirt; } }
 
     // ---------------- playfield ----------------
@@ -174,6 +175,22 @@ public static class ProceduralTextures
                 px[y * s + x] = new Color(1f, 1f, 1f, a);
             }
         soft = Make(s, s, px, false, TextureWrapMode.Clamp);
+    }
+
+    // Shockwave: a bright thin rim with a soft inner falloff.
+    static void PaintRing()
+    {
+        const int s = 128;
+        var px = new Color[s * s];
+        for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                float d = Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), new Vector2(s / 2f, s / 2f)) / (s / 2f);
+                float rim = Mathf.Exp(-Mathf.Pow((d - 0.9f) / 0.045f, 2f));
+                float inner = d < 0.9f ? Mathf.Pow(d / 0.9f, 4f) * 0.25f : 0f;
+                px[y * s + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(rim + inner) * (d < 1f ? 1f : 0f));
+            }
+        ring = Make(s, s, px, false, TextureWrapMode.Clamp);
     }
 
     static void PaintDirt()

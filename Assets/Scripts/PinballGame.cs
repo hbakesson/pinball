@@ -113,6 +113,7 @@ public class PinballGame : MonoBehaviour
     Glow shootAgainLamp;
     float titleOrbit;
     Camera mainCam;
+    VolumeProfile postProfile;
 
     // Fast Enter Play Mode keeps statics alive between sessions; reset them explicitly.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -151,6 +152,7 @@ public class PinballGame : MonoBehaviour
         Effects = new GameObject("Fx").AddComponent<Fx>();
         Effects.transform.SetParent(transform, false);
         Effects.Build(mainCam);
+        gameObject.AddComponent<Spectacle>().Init(postProfile, gameCam, Table.Root);
 
         Ui = new GameObject("UI").AddComponent<Hud>();
         Ui.transform.SetParent(transform, false);
@@ -292,6 +294,7 @@ public class PinballGame : MonoBehaviour
         dof.gaussianMaxRadius.Override(1.2f);
         dof.highQualitySampling.Override(true);
         vol.sharedProfile = profile;
+        postProfile = profile;
     }
 
     // Real-time box-projected reflection probe over the table: neon reflects in the glossy playfield
@@ -370,6 +373,7 @@ public class PinballGame : MonoBehaviour
 
     void EnterTitle()
     {
+        Spectacle.I?.CancelTime();
         Time.timeScale = 1f;
         State = GameState.Title;
         titleCam.Priority = 20;
@@ -387,6 +391,7 @@ public class PinballGame : MonoBehaviour
 
     IEnumerator StartGameRoutine()
     {
+        Spectacle.I?.CancelTime();
         Time.timeScale = 1f;
         Sfx.I.Play(Sfx.I.Click, 0.7f, 0f);
         bool faded = State != GameState.Title;
@@ -575,6 +580,7 @@ public class PinballGame : MonoBehaviour
         Sfx.I.Play(Sfx.I.Sting, 0.9f, 0f, best ? 1f : 0.75f);
         StartCoroutine(Ui.PopBanner(Ui.EndBanner.rectTransform));
         if (best) Effects.Confetti(new Vector3(0f, 0.5f, 0f), 60);
+        if (best) Spectacle.I.Moment(new Vector3(0f, 0.5f, 0f), Palette.Accent, 0.7f);
         titleCam.Priority = 20;
     }
 
@@ -814,6 +820,7 @@ public class PinballGame : MonoBehaviour
                 Ui.Flash(Palette.Accent, 0.6f, 0.12f);
                 Ui.Message($"SKILL SHOT  {skillShotPoints * Multiplier:N0}", Palette.Accent, 1.2f);
                 Effects.Confetti(r.transform.position, 40);
+                Spectacle.I.Moment(r.transform.position, Palette.Accent, 0.6f);
             }
         }
         if (!r.lit)
@@ -841,6 +848,7 @@ public class PinballGame : MonoBehaviour
         Sfx.I.Play(Sfx.I.Sting, 1f, 0f);
         Ui.Message($"MULTIPLIER  x{Multiplier}", Palette.Accent, 1.2f);
         Effects.Confetti(new Vector3(0f, 0.4f, 7.85f));
+        Spectacle.I.Moment(new Vector3(0f, 0.4f, 7.85f), Palette.Accent, 0.35f);
         Shake(new Vector3(0f, 0.3f, 0f));
         Ui.Punch(Ui.MultText.rectTransform, 0.4f);
         foreach (var x in Table.Rollovers) x.SetLit(false);
@@ -881,6 +889,7 @@ public class PinballGame : MonoBehaviour
         ScoreValue += dropBankBonus * Multiplier;
         Sfx.I.Play(Sfx.I.Sting, 0.9f, 0f, 1.12f);
         Ui.Flash(Palette.Secondary, 0.4f, 0.1f);
+        Spectacle.I.Moment(new Vector3(3.3f, 0.5f, 0.4f), Palette.Secondary, 0.35f);
         if (!Multiball)
         {
             SetRampLit(true);
@@ -910,6 +919,7 @@ public class PinballGame : MonoBehaviour
             Ui.Flash(Palette.Accent, 0.8f, 0.2f);
             Ui.Message($"SUPER JACKPOT  {pts:N0}", Palette.Accent, 1.3f);
             Effects.Confetti(b.position, 90);
+            Spectacle.I.Moment(b.position, Palette.Accent, 0.9f);
             Shake(new Vector3(0f, 0.55f, 0f));
         }
         else if (Multiball)
@@ -920,6 +930,7 @@ public class PinballGame : MonoBehaviour
             Ui.Flash(Palette.Accent, 0.7f, 0.15f);
             Ui.Message($"JACKPOT  {jackpotPoints * Multiplier:N0}", Palette.Accent, 1.2f);
             Effects.Confetti(b.position, 50);
+            Spectacle.I.Moment(b.position, Palette.Accent, 0.65f);
             Shake(new Vector3(0f, 0.4f, 0f));
         }
         else if (RampLit)
@@ -974,6 +985,7 @@ public class PinballGame : MonoBehaviour
             Ui.Flash(Palette.Accent, 0.9f, 0.4f);
             Ui.Message("OVERDRIVE", Palette.Accent, 1.8f);
             Effects.Confetti(rampBall.position, 120);
+            Spectacle.I.Moment(rampBall.position, Palette.Accent, 1f);
             Shake(new Vector3(0f, 0.7f, 0f));
         }
         else
@@ -984,6 +996,7 @@ public class PinballGame : MonoBehaviour
             Ui.Flash(Palette.Accent, 0.7f, 0.2f);
             Ui.Message("MULTIBALL", Palette.Accent, 1.4f);
             Effects.Confetti(rampBall.position, 60);
+            Spectacle.I.Moment(rampBall.position, Palette.Accent, 0.8f);
             Shake(new Vector3(0f, 0.5f, 0f));
         }
         SetMultiballMusic(true);
@@ -1324,6 +1337,7 @@ public class PinballGame : MonoBehaviour
             Sfx.I.Play(Sfx.I.Sting, 0.8f, 0f, 1f + 0.06f * Mathf.Min(combo, 6));
             Ui.Message($"COMBO x{combo}  +{pts:N0}", Palette.Primary, 0.9f);
             Effects.Burst(at, Palette.Primary, 24, 4f);
+            Spectacle.I.Moment(at, Palette.Primary, Mathf.Min(0.2f + 0.1f * combo, 0.6f));
         }
     }
 
@@ -1379,6 +1393,7 @@ public class PinballGame : MonoBehaviour
             Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.85f);
             Ui.Flash(Palette.Accent, 0.6f, 0.15f);
             Ui.Message("EXTRA BALL", Palette.Accent, 1.4f);
+            Spectacle.I.Moment(Ball ? Ball.position : Vector3.zero, Palette.Accent, 0.55f);
             RefreshHud();
         }
 
