@@ -12,7 +12,7 @@ public class Hud : MonoBehaviour
     public GameObject HudRoot, TitleRoot, PauseRoot, EndRoot;
     public TextMeshProUGUI TitleBest, PausePrompt, EndScore, EndBest, EndNewBest, EndBanner;
     public TextMeshProUGUI[] PauseItems;
-    TextMeshProUGUI titlePrompt, endPrompt;
+    TextMeshProUGUI titlePrompt, endPrompt, titleHelp;
     Image fade, flash;
     Coroutine messageCo;
 
@@ -67,7 +67,7 @@ public class Hud : MonoBehaviour
         titlePrompt.characterSpacing = 18f;
         TitleBest = Text(TitleRoot.transform, "BEST 0", 34, Palette.Primary, new Vector2(0.5f, 0.42f), TextAlignmentOptions.Center);
         TitleBest.characterSpacing = 14f;
-        var help = Text(TitleRoot.transform, "FLIPPERS  SHIFT / Z  / ARROWS     PLUNGER  HOLD SPACE     NUDGE  UP / N     PAUSE  ESC", 24, Palette.WithAlpha(Palette.Light, 0.5f), new Vector2(0.5f, 0.07f), TextAlignmentOptions.Center);
+        var help = titleHelp = Text(TitleRoot.transform, "", 24, Palette.WithAlpha(Palette.Light, 0.5f), new Vector2(0.5f, 0.07f), TextAlignmentOptions.Center);
         help.characterSpacing = 8f;
 
         // ---- Pause / settings ----
@@ -98,6 +98,7 @@ public class Hud : MonoBehaviour
         EndNewBest.characterSpacing = 16f;
         endPrompt = Text(EndRoot.transform, "SPACE  PLAY AGAIN      ESC  TITLE", 36, Palette.WithAlpha(Palette.Light, 0.75f), new Vector2(0.5f, 0.2f), TextAlignmentOptions.Center);
         endPrompt.characterSpacing = 14f;
+        ApplyPrompts();
 
         // ---- Overlays ----
         flash = Rect(transform, "Flash", new Vector2(0.5f, 0.5f), new Vector2(4000, 3000), new Vector2(0.5f, 0.5f)).gameObject.AddComponent<Image>();
@@ -107,6 +108,25 @@ public class Hud : MonoBehaviour
         fade.color = Palette.WithAlpha(Palette.Shadow, 1f);
         fade.raycastTarget = false;
     }
+
+    public static string LaunchKey => PinballInput.UsingGamepad ? "A" : "SPACE";
+
+    // Prompts follow the last device used (keyboard or Xbox controller).
+    void ApplyPrompts()
+    {
+        bool pad = PinballInput.UsingGamepad;
+        titlePrompt.text = pad ? "PRESS A TO PLAY" : "PRESS SPACE TO PLAY";
+        titleHelp.text = pad
+            ? "FLIPPERS  LB / RB  OR  LT / RT     PLUNGER  HOLD A     NUDGE  Y     PAUSE  MENU"
+            : "FLIPPERS  SHIFT / Z  / ARROWS     PLUNGER  HOLD SPACE     NUDGE  UP / N     PAUSE  ESC";
+        PausePrompt.text = pad
+            ? "D-PAD  SELECT / ADJUST     A  CONFIRM     B  RESUME"
+            : "UP / DOWN  SELECT     LEFT / RIGHT  ADJUST     ENTER  CONFIRM";
+        endPrompt.text = pad ? "A  PLAY AGAIN      B  TITLE" : "SPACE  PLAY AGAIN      ESC  TITLE";
+    }
+
+    void OnEnable() => PinballInput.DeviceChanged += ApplyPrompts;
+    void OnDisable() => PinballInput.DeviceChanged -= ApplyPrompts;
 
     void Update()
     {

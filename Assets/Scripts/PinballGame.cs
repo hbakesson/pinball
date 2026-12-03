@@ -487,7 +487,7 @@ public class PinballGame : MonoBehaviour
         b.gameObject.SetActive(false);
         Sfx.I.Play(Sfx.I.Drain, 1f, 0f);
         Ui.Message("BALL LOST", Palette.Secondary, 0.8f);
-        impulse.GenerateImpulse(new Vector3(0f, -0.25f, 0f));
+        Shake(new Vector3(0f, -0.25f, 0f));
         SetMultiballMusic(false);
         Music.I?.Dip();
         yield return new WaitForSeconds(1.6f);
@@ -518,6 +518,7 @@ public class PinballGame : MonoBehaviour
         }
         ResetBalls();
         EndSkillShot();
+        PinballInput.StopRumble();
         Music.I?.SetMood(Music.Mood.Ended);
         Ui.Show(State);
         Ui.EndScore.text = ScoreValue.ToString("N0");
@@ -535,6 +536,7 @@ public class PinballGame : MonoBehaviour
         if (State != GameState.Playing) return;
         State = GameState.Paused;
         Time.timeScale = 0f;
+        PinballInput.StopRumble();
         pauseIndex = 0;
         Music.I?.SetMood(Music.Mood.Paused);
         Sfx.I.Play(Sfx.I.Click, 0.7f, 0f);
@@ -560,10 +562,23 @@ public class PinballGame : MonoBehaviour
         yield return Ui.FadeIn();
     }
 
+    // Camera shake + controller rumble from one call, sized by the impulse strength.
+    void Shake(Vector3 v)
+    {
+        impulse.GenerateImpulse(v);
+        float m = v.magnitude;
+        PinballInput.Rumble(Mathf.Clamp01(m * 1.6f), Mathf.Clamp01(m * 2.2f), 0.08f + m * 0.35f);
+    }
+
+    void OnDisable() => PinballInput.StopRumble();
+    void OnApplicationQuit() => PinballInput.StopRumble();
+    void OnApplicationFocus(bool focus) { if (!focus) PinballInput.StopRumble(); }
+
     // ---------------- per-frame ----------------
 
     void Update()
     {
+        PinballInput.Tick();
         switch (State)
         {
             case GameState.Title:
@@ -622,7 +637,7 @@ public class PinballGame : MonoBehaviour
                 {
                     still = 0f;
                     b.linearVelocity = new Vector3(Random.Range(-3f, 3f), 0f, Random.Range(2f, 4f));
-                    impulse.GenerateImpulse(new Vector3(0.2f, 0f, 0f));
+                    Shake(new Vector3(0.2f, 0f, 0f));
                 }
             }
             else still = 0f;
@@ -662,7 +677,7 @@ public class PinballGame : MonoBehaviour
             if (b.gameObject.activeSelf && !b.isKinematic && !InLane(b))
                 b.linearVelocity += new Vector3(Random.Range(-0.6f, 0.6f), 0f, 1f) * nudgeStrength;
         Sfx.I.Play(Sfx.I.Nudge, 0.8f);
-        impulse.GenerateImpulse(new Vector3(0f, 0f, 0.45f));
+        Shake(new Vector3(0f, 0f, 0.45f));
     }
 
     void UpdatePauseMenu()
@@ -722,7 +737,7 @@ public class PinballGame : MonoBehaviour
         ScoreValue += gained;
         Effects.Burst(at, color, 10);
         Effects.FloatText("+" + gained.ToString("N0"), at, color);
-        if (shake > 0f) impulse.GenerateImpulse(new Vector3(Random.Range(-1f, 1f), 0f, Random.Range(-1f, 1f)).normalized * shake);
+        if (shake > 0f) Shake(new Vector3(Random.Range(-1f, 1f), 0f, Random.Range(-1f, 1f)).normalized * shake);
         Ui.Punch(Ui.ScoreText.rectTransform, 0.06f);
     }
 
@@ -774,7 +789,7 @@ public class PinballGame : MonoBehaviour
         Sfx.I.Play(Sfx.I.Sting, 1f, 0f);
         Ui.Message($"MULTIPLIER  x{Multiplier}", Palette.Accent, 1.2f);
         Effects.Confetti(new Vector3(0f, 0.4f, 7.85f));
-        impulse.GenerateImpulse(new Vector3(0f, 0.3f, 0f));
+        Shake(new Vector3(0f, 0.3f, 0f));
         Ui.Punch(Ui.MultText.rectTransform, 0.4f);
         foreach (var x in Table.Rollovers) x.SetLit(false);
         RefreshHud();
@@ -782,6 +797,7 @@ public class PinballGame : MonoBehaviour
 
     public void OnFlipperPressed(bool left)
     {
+        PinballInput.Rumble(0f, 0.18f, 0.05f);
         if (skillArmed && skillUntil < 0f)
         {
             int n = Table.Rollovers.Count;
@@ -835,7 +851,7 @@ public class PinballGame : MonoBehaviour
             Ui.Flash(Palette.Accent, 0.7f, 0.15f);
             Ui.Message($"JACKPOT  {jackpotPoints * Multiplier:N0}", Palette.Accent, 1.2f);
             Effects.Confetti(b.position, 50);
-            impulse.GenerateImpulse(new Vector3(0f, 0.4f, 0f));
+            Shake(new Vector3(0f, 0.4f, 0f));
         }
         else if (RampLit)
         {
@@ -881,7 +897,7 @@ public class PinballGame : MonoBehaviour
         Ui.Flash(Palette.Accent, 0.7f, 0.2f);
         Ui.Message("MULTIBALL", Palette.Accent, 1.4f);
         Effects.Confetti(rampBall.position, 60);
-        impulse.GenerateImpulse(new Vector3(0f, 0.5f, 0f));
+        Shake(new Vector3(0f, 0.5f, 0f));
         SetMultiballMusic(true);
         ballSaveUntil = Time.time + multiballSaveSeconds;
         ballSaveArmed = false;
@@ -987,7 +1003,7 @@ public class PinballGame : MonoBehaviour
         // Goal hint: one clear next step.
         string goal;
         if (BallInLane && Ball.linearVelocity.sqrMagnitude < 1f && !Multiball)
-            goal = skillArmed ? "HOLD SPACE TO LAUNCH  -  AIM FOR THE FLASHING LANE (FLIPPERS MOVE IT)" : "HOLD SPACE TO LAUNCH";
+            goal = skillArmed ? $"HOLD {Hud.LaunchKey} TO LAUNCH  -  AIM FOR THE FLASHING LANE (FLIPPERS MOVE IT)" : $"HOLD {Hud.LaunchKey} TO LAUNCH";
         else if (Multiball) goal = "MULTIBALL!  SHOOT THE RAMP FOR JACKPOTS";
         else if (RampLit) goal = "SHOOT THE LIT RAMP TO START MULTIBALL";
         else if (Mathf.FloorToInt(Time.time / 5f) % 2 == 0)
