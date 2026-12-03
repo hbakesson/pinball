@@ -12,7 +12,9 @@ public class Hud : MonoBehaviour
     public GameObject HudRoot, TitleRoot, PauseRoot, EndRoot;
     public TextMeshProUGUI TitleBest, PausePrompt, EndScore, EndBest, EndNewBest, EndBanner;
     public TextMeshProUGUI[] PauseItems;
-    public TextMeshProUGUI TitleBoard, EndBoard, EndEntry;
+    public TextMeshProUGUI TitleBoard, EndBoard, EndEntry, TitleProgress, TitleProgressHead, EndProgress, EndProgressHead, TitleTheme, TitleBall, TitleUnlock, Toast, Coach;
+    Coroutine toastCo;
+    readonly System.Collections.Generic.Queue<(string, Color)> toasts = new();
     TextMeshProUGUI titlePrompt, endPrompt, titleHelp;
     bool entryPrompts;
     Image fade, flash;
@@ -44,6 +46,12 @@ public class Hud : MonoBehaviour
         // Goal hint: always tells the player what to aim for next.
         GoalText = Text(HudRoot.transform, "", 30, Palette.WithAlpha(Palette.Light, 0.85f), new Vector2(0.5f, 0.045f), TextAlignmentOptions.Center);
         GoalText.characterSpacing = 10f;
+        Toast = Text(HudRoot.transform, "", 32, Palette.Accent, new Vector2(0.5f, 0.86f), TextAlignmentOptions.Center);
+        Toast.characterSpacing = 8f;
+        Toast.gameObject.SetActive(false);
+        Coach = Text(HudRoot.transform, "", 40, Palette.Light, new Vector2(0.5f, 0.3f), TextAlignmentOptions.Center);
+        Coach.characterSpacing = 8f;
+        Coach.outlineWidth = 0.3f;
 
         // Plunger power meter (scaled bar, no sprite needed)
         var meterBg = Rect(HudRoot.transform, "PowerBg", new Vector2(0.955f, 0.12f), new Vector2(26, 260), new Vector2(0.5f, 0f));
@@ -60,18 +68,25 @@ public class Hud : MonoBehaviour
         TitleRoot = Panel("Title", transform);
         var tScrim = Rect(TitleRoot.transform, "Scrim", new Vector2(0.5f, 0.42f), new Vector2(3000, 640), new Vector2(0.5f, 0.5f));
         tScrim.gameObject.AddComponent<Image>().color = Palette.WithAlpha(Palette.Shadow, 0.55f);
-        var title = Text(TitleRoot.transform, "PINPALL", 220, Palette.Accent, new Vector2(0.5f, 0.6f), TextAlignmentOptions.Center);
+        var title = Text(TitleRoot.transform, "PINPALL", 150, Palette.Accent, new Vector2(0.5f, 0.64f), TextAlignmentOptions.Center);
         title.fontStyle = FontStyles.Bold | FontStyles.Italic;
         title.characterSpacing = 14f;
         title.outlineColor = Palette.Secondary;
         title.outlineWidth = 0.22f;
         titlePrompt = Text(TitleRoot.transform, "PRESS SPACE TO PLAY", 40, Palette.WithAlpha(Palette.Light, 0.75f), new Vector2(0.5f, 0.27f), TextAlignmentOptions.Center);
         titlePrompt.characterSpacing = 18f;
-        TitleBest = Text(TitleRoot.transform, "BEST 0", 34, Palette.Primary, new Vector2(0.5f, 0.42f), TextAlignmentOptions.Center);
+        TitleBest = Text(TitleRoot.transform, "BEST 0", 32, Palette.Primary, new Vector2(0.5f, 0.52f), TextAlignmentOptions.Center);
         TitleBest.characterSpacing = 14f;
         var help = titleHelp = Text(TitleRoot.transform, "", 24, Palette.WithAlpha(Palette.Light, 0.5f), new Vector2(0.5f, 0.07f), TextAlignmentOptions.Center);
         help.characterSpacing = 8f;
         TitleBoard = Board(TitleRoot.transform);
+        (TitleProgressHead, TitleProgress) = ProgressPanel(TitleRoot.transform);
+        TitleTheme = Text(TitleRoot.transform, "", 30, Palette.Light, new Vector2(0.5f, 0.44f), TextAlignmentOptions.Center);
+        TitleTheme.characterSpacing = 8f;
+        TitleBall = Text(TitleRoot.transform, "", 30, Palette.Light, new Vector2(0.5f, 0.39f), TextAlignmentOptions.Center);
+        TitleBall.characterSpacing = 8f;
+        TitleUnlock = Text(TitleRoot.transform, "", 20, Palette.WithAlpha(Palette.Light, 0.55f), new Vector2(0.5f, 0.335f), TextAlignmentOptions.Center);
+        TitleUnlock.characterSpacing = 6f;
 
         // ---- Pause / settings ----
         PauseRoot = Panel("Pause", transform);
@@ -92,26 +107,21 @@ public class Hud : MonoBehaviour
         EndRoot = Panel("End", transform);
         var eScrim = Rect(EndRoot.transform, "Scrim", new Vector2(0.5f, 0.5f), new Vector2(4000, 3000), new Vector2(0.5f, 0.5f));
         eScrim.gameObject.AddComponent<Image>().color = Palette.WithAlpha(Palette.Shadow, 0.7f);
-        EndBanner = Text(EndRoot.transform, "GAME OVER", 150, Palette.Secondary, new Vector2(0.5f, 0.7f), TextAlignmentOptions.Center);
+        EndBanner = Text(EndRoot.transform, "GAME OVER", 110, Palette.Secondary, new Vector2(0.5f, 0.72f), TextAlignmentOptions.Center);
         EndBanner.characterSpacing = 12f;
-        EndScore = Text(EndRoot.transform, "0", 110, Palette.Accent, new Vector2(0.5f, 0.52f), TextAlignmentOptions.Center);
-        EndBest = Text(EndRoot.transform, "BEST 0", 38, Palette.Primary, new Vector2(0.5f, 0.41f), TextAlignmentOptions.Center);
+        EndScore = Text(EndRoot.transform, "0", 90, Palette.Accent, new Vector2(0.5f, 0.58f), TextAlignmentOptions.Center);
+        EndBest = Text(EndRoot.transform, "BEST 0", 32, Palette.Primary, new Vector2(0.5f, 0.49f), TextAlignmentOptions.Center);
         EndBest.characterSpacing = 14f;
-        EndNewBest = Text(EndRoot.transform, "NEW HIGH SCORE", 46, Palette.Accent, new Vector2(0.5f, 0.34f), TextAlignmentOptions.Center);
+        EndNewBest = Text(EndRoot.transform, "NEW HIGH SCORE", 30, Palette.Accent, new Vector2(0.5f, 0.42f), TextAlignmentOptions.Center);
         EndNewBest.characterSpacing = 16f;
-        endPrompt = Text(EndRoot.transform, "SPACE  PLAY AGAIN      ESC  TITLE", 36, Palette.WithAlpha(Palette.Light, 0.75f), new Vector2(0.5f, 0.2f), TextAlignmentOptions.Center);
+        endPrompt = Text(EndRoot.transform, "SPACE  PLAY AGAIN      ESC  TITLE", 28, Palette.WithAlpha(Palette.Light, 0.75f), new Vector2(0.5f, 0.17f), TextAlignmentOptions.Center);
         endPrompt.characterSpacing = 14f;
         EndBoard = Board(EndRoot.transform);
-        EndEntry = Text(EndRoot.transform, "", 120, Palette.Accent, new Vector2(0.5f, 0.27f), TextAlignmentOptions.Center);
+        (EndProgressHead, EndProgress) = ProgressPanel(EndRoot.transform);
+        EndEntry = Text(EndRoot.transform, "", 96, Palette.Accent, new Vector2(0.5f, 0.31f), TextAlignmentOptions.Center);
         EndEntry.characterSpacing = 30f;
         EndEntry.gameObject.SetActive(false);
         ApplyPrompts();
-
-        // The high-score table owns the right edge, so centre content shifts left to make room.
-        foreach (var root in new[] { TitleRoot, EndRoot })
-            foreach (RectTransform c in root.transform)
-                if (!c.name.StartsWith("Board") && c.name != "Scrim")
-                    c.anchorMin = c.anchorMax = new Vector2(0.4f, c.anchorMin.y);
 
         // ---- Overlays ----
         flash = Rect(transform, "Flash", new Vector2(0.5f, 0.5f), new Vector2(4000, 3000), new Vector2(0.5f, 0.5f)).gameObject.AddComponent<Image>();
@@ -237,6 +247,53 @@ public class Hud : MonoBehaviour
         t.lineSpacing = 18f;
         t.name = "Board";
         return t;
+    }
+
+    // Player panel at the left edge: level, XP, missions, daily challenge.
+    static (TextMeshProUGUI head, TextMeshProUGUI body) ProgressPanel(Transform parent)
+    {
+        var bg = Rect(parent, "BoardBgL", new Vector2(0.135f, 0.52f), new Vector2(470, 560), new Vector2(0.5f, 0.5f));
+        bg.gameObject.AddComponent<Image>().color = Palette.WithAlpha(Palette.Shadow, 0.6f);
+        var head = Text(parent, "LEVEL 1", 34, Palette.Accent, new Vector2(0.135f, 0.74f), TextAlignmentOptions.Center);
+        head.characterSpacing = 14f;
+        var body = Text(parent, "", 21, Palette.Light, new Vector2(0.135f - 215f / 1920f, 0.70f), TextAlignmentOptions.TopLeft);
+        body.characterSpacing = 3f;
+        body.lineSpacing = 6f;
+        body.rectTransform.sizeDelta = new Vector2(430, 500);
+        return (head, body);
+    }
+
+    public static string FlipKeys => PinballInput.UsingGamepad ? "LB / RB" : "SHIFT  OR  LEFT / RIGHT";
+
+    // Mission-complete style toasts, queued so they never overwrite each other.
+    public void ShowToast(string text, Color c)
+    {
+        toasts.Enqueue((text, c));
+        if (toastCo == null) toastCo = StartCoroutine(ToastRoutine());
+    }
+
+    IEnumerator ToastRoutine()
+    {
+        while (toasts.Count > 0)
+        {
+            var (text, c) = toasts.Dequeue();
+            Toast.gameObject.SetActive(true);
+            Toast.text = text; Toast.color = c;
+            var tr = Toast.rectTransform;
+            yield return Ease.Tween(0.3f, t => { tr.localScale = Vector3.one * Mathf.LerpUnclamped(0.6f, 1f, t); Toast.alpha = t; }, Ease.OutBack);
+            yield return new WaitForSecondsRealtime(2.2f);
+            yield return Ease.Tween(0.25f, t => Toast.alpha = 1f - t, Ease.OutCubic);
+        }
+        Toast.gameObject.SetActive(false);
+        toastCo = null;
+    }
+
+    public void SetCoach(string text)
+    {
+        if (string.IsNullOrEmpty(text)) { if (Coach.gameObject.activeSelf) Coach.gameObject.SetActive(false); return; }
+        if (!Coach.gameObject.activeSelf) Coach.gameObject.SetActive(true);
+        if (Coach.text != text) { Coach.text = text; Punch(Coach.rectTransform, 0.1f); }
+        Coach.alpha = 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * 4f);
     }
 
     public static string Mono(string table) => "<mspace=0.6em>" + table + "</mspace>";

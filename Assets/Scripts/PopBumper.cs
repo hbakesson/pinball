@@ -20,5 +20,6 @@ public class PopBumper : MonoBehaviour
         if (glow) glow.Flash(0.18f);
         Sfx.I?.Play(Sfx.I.Bumper, 0.9f);
         PinballGame.I?.Score(points, c.rigidbody.position, Palette.Primary, 0.06f);
+        if (PinballGame.I && PinballGame.I.State == GameState.Playing) Progress.Add(Stat.Bumpers);
     }
 }

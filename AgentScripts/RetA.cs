@@ -1,0 +1,13 @@
+using System.Reflection;
+var g = PinballGame.I; var SF = BindingFlags.NonPublic | BindingFlags.Static;
+var keys = new System.Collections.Generic.List<string> { "P_XP","P_Streak","P_StreakDate","P_Tutorial","P_Theme","P_Ball","P_M0","P_M1","P_M2","P_D","P_DailyDate","HSLast","HighScore" };
+for (int i = 0; i < 10; i++) keys.Add("HS" + i);
+var lines = keys.Select(k => k + "\t" + (PlayerPrefs.HasKey(k) ? (PlayerPrefs.GetString(k, "\u0001") != "\u0001" ? "s\t" + PlayerPrefs.GetString(k) : "i\t" + PlayerPrefs.GetInt(k)) : "-\t"));
+System.IO.File.WriteAllLines("Temp/prefs_backup.tsv", lines);
+foreach (var k in keys) if (k.StartsWith("P_")) PlayerPrefs.DeleteKey(k);
+typeof(Progress).GetField("loaded", SF).SetValue(null, false); typeof(Progress).GetField("daily", SF).SetValue(null, null);
+g.StartGame(); await Task.Delay(900);
+g.Launch(30f); await Task.Delay(600);
+for (int i = 0; i < 4; i++) g.OnFlipperPressed(i % 2 == 0);
+await Task.Delay(800);
+return $"step={g.CoachStep}";

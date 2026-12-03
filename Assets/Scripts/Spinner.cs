@@ -31,6 +31,7 @@ public class Spinner : MonoBehaviour
             nextScoreAngle += 180f;
             Sfx.I?.Play(Sfx.I.Spin, 0.45f, 0.03f, 1f + Mathf.Clamp01(Mathf.Abs(angularSpeed) / 3000f) * 0.4f);
             PinballGame.I?.ScoreQuiet(pointsPerHalfTurn);
+            if (PinballGame.I && PinballGame.I.State == GameState.Playing) Progress.Add(Stat.Spins);
         }
     }
 }

@@ -23,7 +23,12 @@ public class Music : MonoBehaviour
     float[] targetMix = TitleMix;
     AudioLowPassFilter lowpass;
     float cutoffTarget = 22000f, dipUntil = -1f, pitchTarget = 1f;
-    Task<float[][]> renderTask;
+    readonly Task<float[][]>[] renders = new Task<float[][]>[Composer.Songs.Length];
+    readonly AudioClip[][] clips = new AudioClip[Composer.Songs.Length][];
+    int songIndex = -1, wantSong;
+    float songFade = 1f;   // dips to 0 while swapping tracks
+    public int SongIndex => songIndex;
+    public string SongName => songIndex >= 0 ? Composer.Songs[songIndex].name : "";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void ResetStatics() => I = null;
@@ -47,22 +52,43 @@ public class Music : MonoBehaviour
         lowpass.cutoffFrequency = 22000f;
         lowpass.lowpassResonanceQ = 1.2f;
 
-        renderTask = Task.Run(() =>
+        // Render the wanted song first, then the rest, one after another on a worker thread.
+        wantSong = Mathf.Clamp(Progress.Themes[Progress.ThemeIndex].song, 0, Composer.Songs.Length - 1);
+        Task prev = null;
+        for (int k = 0; k < Composer.Songs.Length; k++)
         {
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var r = Composer.Render();
-            RenderMs = sw.ElapsedMilliseconds;
-            return r;
-        });
+            int idx = (wantSong + k) % Composer.Songs.Length;
+            var song = Composer.Songs[idx];
+            System.Func<float[][]> job = () =>
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var r = Composer.Render(song);
+                if (idx == wantSong) RenderMs = sw.ElapsedMilliseconds;
+                return r;
+            };
+            renders[idx] = prev == null ? Task.Run(job) : prev.ContinueWith(_ => job(), TaskScheduler.Default);
+            prev = renders[idx];
+        }
     }
 
     void Update()
     {
-        if (!Ready && renderTask != null && renderTask.IsCompleted)
+        for (int ri = 0; ri < renders.Length; ri++)
         {
-            if (renderTask.IsFaulted) { Debug.LogException(renderTask.Exception); renderTask = null; return; }
-            StartStems(renderTask.Result);
+            var t = renders[ri];
+            if (t == null || !t.IsCompleted) continue;
+            renders[ri] = null;
+            if (t.IsFaulted) { Debug.LogException(t.Exception); continue; }
+            clips[ri] = MakeClips(ri, t.Result);
         }
+
+        // Track swap: fade out, switch clips in sync, fade back in.
+        if (songIndex != wantSong && clips[wantSong] != null)
+        {
+            songFade = songIndex < 0 ? 0f : Mathf.MoveTowards(songFade, 0f, Time.unscaledDeltaTime / 0.35f);
+            if (songFade <= 0f) StartStems(wantSong);
+        }
+        else songFade = Mathf.MoveTowards(songFade, 1f, Time.unscaledDeltaTime / 0.6f);
         if (!Ready) return;
 
         // Smoothly move each stem toward its target level (unscaled: works while paused).
@@ -71,7 +97,7 @@ public class Music : MonoBehaviour
         for (int s = 0; s < stems.Length; s++)
         {
             level[s] = Mathf.Lerp(level[s], targetMix[s], k);
-            stems[s].volume = level[s] * gain * 0.9f;
+            stems[s].volume = level[s] * gain * 0.9f * songFade;
         }
 
         // Overdrive lifts the whole track (all stems together, so they stay locked).
@@ -84,19 +110,34 @@ public class Music : MonoBehaviour
         lowpass.cutoffFrequency = Mathf.Exp(Mathf.Lerp(cur, tgt, 1f - Mathf.Exp(-6f * Time.unscaledDeltaTime)));
     }
 
-    void StartStems(float[][] data)
+    AudioClip[] MakeClips(int song, float[][] data)
     {
         string[] names = { "drums", "bass", "harmony", "lead" };
-        double start = AudioSettings.dspTime + 0.15;
+        var result = new AudioClip[Composer.Stems];
+        int len = Composer.Songs[song].Length;
+        for (int s = 0; s < result.Length; s++)
+        {
+            result[s] = AudioClip.Create($"music{song}_{names[s]}", len, 2, Composer.SampleRate, false);
+            result[s].SetData(data[s], 0);
+        }
+        return result;
+    }
+
+    void StartStems(int song)
+    {
+        double start = AudioSettings.dspTime + 0.12;
         for (int s = 0; s < stems.Length; s++)
         {
-            var clip = AudioClip.Create("music_" + names[s], Composer.LengthSamples, 2, Composer.SampleRate, false);
-            clip.SetData(data[s], 0);
-            stems[s].clip = clip;
+            stems[s].Stop();
+            stems[s].clip = clips[song][s];
             stems[s].PlayScheduled(start);   // same dsp start time -> sample-locked layers
         }
+        songIndex = song;
         Ready = true;
     }
+
+    // Pick the track (each table theme has one).
+    public void SetSong(int song) => wantSong = Mathf.Clamp(song, 0, Composer.Songs.Length - 1);
 
     public void SetMood(Mood m)
     {
@@ -126,7 +167,7 @@ public class Music : MonoBehaviour
 
     public string Describe()
     {
-        var sb = new System.Text.StringBuilder($"renderMs={RenderMs} ready={Ready} mood={Current} cutoff={lowpass.cutoffFrequency:F0} sync={StemsInSync()} len={Composer.LengthSamples / (float)Composer.SampleRate:F1}s levels=");
+        var sb = new System.Text.StringBuilder($"renderMs={RenderMs} ready={Ready} mood={Current} cutoff={lowpass.cutoffFrequency:F0} sync={StemsInSync()} song={SongName} levels=");
         for (int s = 0; s < stems.Length; s++) sb.Append($"{stems[s].volume:F2}{(stems[s].isPlaying ? "" : "(stopped)")} ");
         return sb.ToString();
     }

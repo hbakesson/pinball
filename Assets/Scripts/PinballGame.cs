@@ -99,6 +99,13 @@ public class PinballGame : MonoBehaviour
     int entryRank, entryPos;
     readonly char[] entryChars = new char[3];
     public bool EnteringInitials => entering;
+
+    // Tutorial coach (first game only).
+    int coachStep = -1, coachFlips;
+    float coachSince;
+    int lastProgressScore;
+    public int CoachStep => coachStep;
+    Color[] baseGlowColors, baseLampColors;
     int pauseIndex;
     Transform focus;
     CinemachineCamera gameCam, titleCam;
@@ -152,6 +159,9 @@ public class PinballGame : MonoBehaviour
 
     IEnumerator Start()
     {
+        ApplyLook();
+        ApplyBallSkin();
+        Progress.MissionCompleted += OnMissionCompleted;
         EnterTitle();
         yield return Ui.FadeIn(0.6f);
     }
@@ -367,6 +377,7 @@ public class PinballGame : MonoBehaviour
         HighScore = HighScores.Best;
         Ui.TitleBest.text = $"BEST  {HighScore:N0}";
         Ui.TitleBoard.text = Hud.Mono(HighScores.Format());
+        RefreshTitle();
         Ui.Show(State);
         ResetBalls();
         ParkBall(balls[0]);
@@ -392,6 +403,12 @@ public class PinballGame : MonoBehaviour
         multiballsPlayed = 0;
         EndOverdrive(silent: true);
         CancelEntry();
+        Progress.BeginGame();
+        Progress.MarkGameStart();
+        lastProgressScore = 0;
+        coachStep = Progress.TutorialDone ? -1 : 0;
+        coachFlips = 0;
+        coachSince = Time.time;
         SetRampLit(false);
         foreach (var r in Table.Rollovers) r.SetLit(false);
         foreach (var t in Table.DropTargets) t.Raise();
@@ -461,7 +478,7 @@ public class PinballGame : MonoBehaviour
             if (ballSaveArmed)
             {
                 ballSaveArmed = false;
-                ballSaveUntil = Time.time + ballSaveSeconds;
+                ballSaveUntil = Time.time + (coachStep >= 0 ? 20f : ballSaveSeconds);
             }
             if (skillArmed && skillUntil < 0f) skillUntil = Time.time + 5f;
             return;
@@ -551,6 +568,7 @@ public class PinballGame : MonoBehaviour
         Ui.EndBest.text = $"BEST  {HighScore:N0}";
         Ui.EndNewBest.text = "NEW HIGH SCORE";
         Ui.EndNewBest.gameObject.SetActive(best);
+        ShowSummary(Progress.EndGame(ScoreValue));
         if (rank >= 0) BeginEntry(rank);
         else Ui.EndBoard.text = Hud.Mono(HighScores.Format());
         Ui.Flash(best ? Palette.Accent : Palette.Secondary, 0.5f, 0.15f);
@@ -600,6 +618,7 @@ public class PinballGame : MonoBehaviour
     }
 
     void OnDisable() => PinballInput.StopRumble();
+    void OnDestroy() => Progress.MissionCompleted -= OnMissionCompleted;
     void OnApplicationQuit() => PinballInput.StopRumble();
     void OnApplicationFocus(bool focus) { if (!focus) PinballInput.StopRumble(); }
 
@@ -612,6 +631,7 @@ public class PinballGame : MonoBehaviour
         {
             case GameState.Title:
                 if (PinballInput.StartPressed) StartGame();
+                else UpdateTitleSelect();
                 break;
             case GameState.Playing:
                 if (PinballInput.PausePressed) Pause();
@@ -788,6 +808,7 @@ public class PinballGame : MonoBehaviour
             EndSkillShot();
             if (hit)
             {
+                Progress.Add(Stat.SkillShots);
                 ScoreValue += skillShotPoints * Multiplier;
                 Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 1.1f);
                 Ui.Flash(Palette.Accent, 0.6f, 0.12f);
@@ -824,10 +845,12 @@ public class PinballGame : MonoBehaviour
         Ui.Punch(Ui.MultText.rectTransform, 0.4f);
         foreach (var x in Table.Rollovers) x.SetLit(false);
         RefreshHud();
+        Progress.Add(Stat.LanesComplete);
     }
 
     public void OnFlipperPressed(bool left)
     {
+        coachFlips++;
         PinballInput.Rumble(0f, 0.18f, 0.05f);
         if (skillArmed && skillUntil < 0f)
         {
@@ -854,6 +877,7 @@ public class PinballGame : MonoBehaviour
     IEnumerator DropBankComplete()
     {
         RegisterShot(new Vector3(3.3f, 0.5f, 0.4f));
+        Progress.Add(Stat.TargetBanks);
         ScoreValue += dropBankBonus * Multiplier;
         Sfx.I.Play(Sfx.I.Sting, 0.9f, 0f, 1.12f);
         Ui.Flash(Palette.Secondary, 0.4f, 0.1f);
@@ -874,12 +898,14 @@ public class PinballGame : MonoBehaviour
         if (State != GameState.Playing || !active.Contains(b)) return;
         StartCoroutine(HabitrailRide(b));
         RegisterShot(b.position);
+        Progress.Add(Stat.Ramps);
 
         if (overdrive)
         {
             int pts = superJackpotPoints * Multiplier;
             ScoreValue += pts;
             overdriveTotal += pts;
+            Progress.Add(Stat.Jackpots);
             Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 1.2f);
             Ui.Flash(Palette.Accent, 0.8f, 0.2f);
             Ui.Message($"SUPER JACKPOT  {pts:N0}", Palette.Accent, 1.3f);
@@ -889,6 +915,7 @@ public class PinballGame : MonoBehaviour
         else if (Multiball)
         {
             ScoreValue += jackpotPoints * Multiplier;
+            Progress.Add(Stat.Jackpots);
             Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f);
             Ui.Flash(Palette.Accent, 0.7f, 0.15f);
             Ui.Message($"JACKPOT  {jackpotPoints * Multiplier:N0}", Palette.Accent, 1.2f);
@@ -941,6 +968,7 @@ public class PinballGame : MonoBehaviour
             overdriveTotal = 0;
             overdriveUntil = Time.time + overdriveSeconds;
             multiballsPlayed = 0;
+            Progress.Add(Stat.Overdrives);
             SetOverdriveLook(true);
             Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.75f);
             Ui.Flash(Palette.Accent, 0.9f, 0.4f);
@@ -951,6 +979,7 @@ public class PinballGame : MonoBehaviour
         else
         {
             multiballsPlayed++;
+            Progress.Add(Stat.Multiballs);
             Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.9f);
             Ui.Flash(Palette.Accent, 0.7f, 0.2f);
             Ui.Message("MULTIBALL", Palette.Accent, 1.4f);
@@ -999,29 +1028,196 @@ public class PinballGame : MonoBehaviour
         SetMultiballMusic(Multiball);
     }
 
-    // Whole table glows gold during overdrive.
-    void SetOverdriveLook(bool on)
+    // Table lighting = theme colours, or all gold during overdrive.
+    void SetOverdriveLook(bool on) => ApplyLook(flash: on);
+
+    void ApplyLook(bool flash = false)
     {
+        if (Table == null || !Table.Root) return;
         if (tintGlows == null)
         {
-            if (!on) return;
             tintGlows = Table.Root.GetComponentsInChildren<Glow>(true);
-            tintGlowColors = new Color[tintGlows.Length];
-            tintLampColors = new Color[tintGlows.Length];
+            baseGlowColors = new Color[tintGlows.Length];
+            baseLampColors = new Color[tintGlows.Length];
             for (int i = 0; i < tintGlows.Length; i++)
             {
-                tintGlowColors[i] = tintGlows[i].color;
-                tintLampColors[i] = tintGlows[i].lamp ? tintGlows[i].lamp.color : Color.white;
+                baseGlowColors[i] = tintGlows[i].color;
+                baseLampColors[i] = tintGlows[i].lamp ? tintGlows[i].lamp.color : Color.white;
             }
         }
+        var th = Progress.Themes[Progress.ThemeIndex];
         for (int i = 0; i < tintGlows.Length; i++)
         {
             var g = tintGlows[i];
             if (!g) continue;
-            g.color = on ? Palette.Accent : tintGlowColors[i];
-            if (g.lamp) g.lamp.color = on ? Palette.Accent : tintLampColors[i];
-            if (on) g.Flash(0.1f);
+            g.color = overdrive ? Palette.Accent : ThemeMap(baseGlowColors[i], th);
+            if (g.lamp) g.lamp.color = overdrive ? Palette.Accent : ThemeMap(baseLampColors[i], th);
+            if (flash) g.Flash(0.1f);
         }
+    }
+
+    // Swap the art-bible neon roles (primary / secondary / props) for the theme's, keeping intensity.
+    static Color ThemeMap(Color c, Progress.Theme th)
+    {
+        Color Norm(Color x) { float m = Mathf.Max(0.0001f, Mathf.Max(x.r, Mathf.Max(x.g, x.b))); return new Color(x.r / m, x.g / m, x.b / m); }
+        bool Near(Color a, Color b) { var na = Norm(a); var nb = Norm(b); return Mathf.Abs(na.r - nb.r) + Mathf.Abs(na.g - nb.g) + Mathf.Abs(na.b - nb.b) < 0.12f; }
+        Color Scale(Color target) { float m = Mathf.Max(c.r, Mathf.Max(c.g, c.b)); var n = Norm(target); return new Color(n.r * m, n.g * m, n.b * m, c.a); }
+        if (Near(c, Palette.Primary)) return Scale(th.primary);
+        if (Near(c, Palette.Secondary)) return Scale(th.secondary);
+        if (Near(c, Palette.Props)) return Scale(th.props);
+        return c;
+    }
+
+    void ApplyBallSkin()
+    {
+        var sk = Progress.Balls[Progress.BallIndex];
+        foreach (var b in balls)
+        {
+            var m = b.GetComponent<Renderer>().sharedMaterial;
+            m.SetColor("_BaseColor", sk.baseColor);
+            m.SetFloat("_Metallic", sk.metal);
+            m.SetFloat("_Smoothness", sk.smooth);
+            m.SetColor("_EmissionColor", sk.glow * 0.15f);
+            var tr = b.GetComponent<TrailRenderer>();
+            if (tr) tr.colorGradient = new Gradient
+            {
+                colorKeys = new[] { new GradientColorKey(sk.trailA, 0f), new GradientColorKey(sk.trailB, 1f) },
+                alphaKeys = new[] { new GradientAlphaKey(0.8f, 0f), new GradientAlphaKey(0f, 1f) },
+            };
+            var l = b.GetComponentInChildren<Light>();
+            if (l) l.color = sk.glow;
+        }
+    }
+
+    // ---------------- title: cosmetics + player panel ----------------
+
+    void UpdateTitleSelect()
+    {
+        int dt = (PinballInput.RightPressed ? 1 : 0) - (PinballInput.LeftPressed ? 1 : 0);
+        int db = (PinballInput.UpPressed ? 1 : 0) - (PinballInput.DownPressed ? 1 : 0);
+        if (dt == 0 && db == 0) return;
+        int lvl = Progress.Level;
+        if (dt != 0)
+        {
+            int i = Progress.ThemeIndex;
+            do i = (i + dt + Progress.Themes.Length) % Progress.Themes.Length; while (Progress.Themes[i].level > lvl);
+            Progress.ThemeIndex = i;
+            ApplyLook(flash: true);
+            Music.I?.SetSong(Progress.Themes[i].song);
+        }
+        if (db != 0)
+        {
+            int i = Progress.BallIndex;
+            do i = (i + db + Progress.Balls.Length) % Progress.Balls.Length; while (Progress.Balls[i].level > lvl);
+            Progress.BallIndex = i;
+            ApplyBallSkin();
+        }
+        PlayerPrefs.Save();
+        Sfx.I.Play(Sfx.I.Click, 0.6f);
+        RefreshTitle();
+    }
+
+    void RefreshTitle()
+    {
+        int lvl = Progress.Level;
+        var th = Progress.Themes[Progress.ThemeIndex];
+        var bs = Progress.Balls[Progress.BallIndex];
+        string pad = PinballInput.UsingGamepad ? "LB / RB" : "LEFT / RIGHT";
+        string pad2 = PinballInput.UsingGamepad ? "UP / DOWN" : "UP / DOWN";
+        Ui.TitleTheme.text = $"<color=#{Hex(Palette.WithAlpha(Palette.Light, 1f))}88>THEME</color>   <  {th.name}  >";
+        Ui.TitleTheme.color = th.primary;
+        Ui.TitleBall.text = $"<color=#{Hex(Palette.Light)}88>BALL</color>   <  {bs.name}  >";
+        Ui.TitleBall.color = bs.glow;
+        string next = null; int nextLvl = int.MaxValue;
+        foreach (var t in Progress.Themes) if (t.level > lvl && t.level < nextLvl) { nextLvl = t.level; next = t.name + " THEME"; }
+        foreach (var b in Progress.Balls) if (b.level > lvl && b.level < nextLvl) { nextLvl = b.level; next = b.name + " BALL"; }
+        Ui.TitleUnlock.text = $"{pad}  THEME     {pad2}  BALL" + (next != null ? $"\nNEXT UNLOCK: {next} AT LEVEL {nextLvl}" : "");
+        Ui.TitleProgressHead.text = $"LEVEL {lvl}";
+        Ui.TitleProgress.text = PlayerPanel();
+    }
+
+    static string Hex(Color c) => ColorUtility.ToHtmlStringRGB(c);
+
+    static string XpBar(float t, int width = 18)
+    {
+        int n = Mathf.RoundToInt(Mathf.Clamp01(t) * width);
+        return $"<color=#{Hex(Palette.Accent)}>{new string('|', n)}</color><color=#{Hex(Palette.Rails)}>{new string('|', width - n)}</color>";
+    }
+
+    string PlayerPanel()
+    {
+        var (into, need) = Progress.LevelProgress();
+        string dim = Hex(Palette.Light * 0.7f), sec = Hex(Palette.Secondary), pri = Hex(Palette.Primary), ok = Hex(Palette.Accent);
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"<mspace=0.5em>{XpBar(into / (float)need)}</mspace>  <color=#{dim}>{into}/{need} XP</color>\n\n");
+        sb.Append($"<color=#{sec}>MISSIONS</color>\n");
+        foreach (var m in Progress.Active)
+            sb.Append(m.Done ? $"<color=#{ok}>DONE  {m.Text}</color>\n" : $"{m.Text}\n<color=#{dim}>   {m.ProgressText}   +{m.xp} XP</color>\n");
+        var d = Progress.Daily;
+        sb.Append($"\n<color=#{pri}>DAILY CHALLENGE</color>" + (Progress.Streak > 1 ? $"  <color=#{ok}>STREAK {Progress.Streak}</color>" : "") + "\n");
+        sb.Append(d.Done ? $"<color=#{ok}>DONE  {d.Text}</color>\n<color=#{dim}>   NEW CHALLENGE TOMORROW</color>" : $"{d.Text}\n<color=#{dim}>   {d.ProgressText}   +{d.xp} XP</color>");
+        return sb.ToString();
+    }
+
+    void ShowSummary(Progress.GameSummary sum)
+    {
+        string dim = Hex(Palette.Light * 0.7f), ok = Hex(Palette.Accent), sec = Hex(Palette.Secondary);
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"SCORE  <color=#{ok}>+{sum.scoreXp} XP</color>\n");
+        if (sum.missionXp > 0) sb.Append($"MISSIONS  <color=#{ok}>+{sum.missionXp} XP</color>\n");
+        foreach (var c in sum.completed) sb.Append($"<color=#{dim}>   {c}</color>\n");
+        if (sum.levelAfter > sum.levelBefore) sb.Append($"\n<color=#{ok}>LEVEL UP!  {sum.levelBefore} > {sum.levelAfter}</color>\n");
+        foreach (var u in sum.unlocked) sb.Append($"<color=#{sec}>UNLOCKED  {u}</color>\n");
+        sb.Append("\n" + PlayerPanel());
+        Ui.EndProgressHead.text = $"LEVEL {sum.levelAfter}";
+        Ui.EndProgress.text = sb.ToString();
+        if (sum.levelAfter > sum.levelBefore)
+        {
+            Sfx.I.Play(Sfx.I.Jackpot, 0.9f, 0f, 1.05f);
+            StartCoroutine(Ui.PopBanner(Ui.EndProgressHead.rectTransform));
+        }
+    }
+
+    void OnMissionCompleted(Progress.Mission m)
+    {
+        if (State != GameState.Playing) return;
+        Ui.ShowToast($"{(m.daily ? "DAILY CHALLENGE" : "MISSION")} COMPLETE  -  {m.Text}  +{m.xp} XP", m.daily ? Palette.Primary : Palette.Accent);
+        Sfx.I.Play(Sfx.I.Saved, 0.9f, 0f, 1.15f);
+    }
+
+    // ---------------- first-game coach ----------------
+
+    void UpdateCoach()
+    {
+        if (coachStep < 0) { Ui.SetCoach(null); return; }
+        float t = Time.time - coachSince;
+        void Next() { coachStep++; coachSince = Time.time; coachFlips = 0; }
+        string text = null;
+        switch (coachStep)
+        {
+            case 0:
+                text = $"HOLD {Hud.LaunchKey} TO PULL THE PLUNGER  -  LET GO TO LAUNCH";
+                if (!BallInLane) Next();
+                break;
+            case 1:
+                text = $"PRESS {Hud.FlipKeys} TO FLIP";
+                if (coachFlips >= 4 || t > 14f) Next();
+                break;
+            case 2:
+                text = "HIT THE 3 PINK TARGETS ON THE RIGHT TO LIGHT THE RAMP";
+                if (RampLit || Multiball || t > 30f) Next();
+                break;
+            case 3:
+                text = RampLit ? "THE RAMP IS LIT!  SHOOT THE BLUE RAMP ON THE LEFT FOR MULTIBALL" : "SHOOT THE BLUE RAMP ON THE LEFT";
+                if (Multiball || t > 30f) Next();
+                break;
+            default:
+                coachStep = -1;
+                Progress.TutorialDone = true;
+                Ui.ShowToast("TUTORIAL COMPLETE  -  CHECK YOUR MISSIONS ON THE TITLE SCREEN", Palette.Primary);
+                break;
+        }
+        Ui.SetCoach(text);
     }
 
     // ---------------- initials entry ----------------
@@ -1111,6 +1307,7 @@ public class PinballGame : MonoBehaviour
         if (State != GameState.Playing) return;
         Score(1000, at, Palette.Primary, 0.02f);
         RegisterShot(at);
+        Progress.Add(Stat.Orbits);
     }
 
     // Combos: major shots (ramp, orbit, target bank) chained within the window.
@@ -1119,6 +1316,7 @@ public class PinballGame : MonoBehaviour
         if (State != GameState.Playing) return;
         combo = Time.time - lastShotTime <= comboWindow ? combo + 1 : 1;
         lastShotTime = Time.time;
+        if (combo == 3) Progress.Add(Stat.Combos3);
         if (combo >= 2)
         {
             int pts = comboPoints * combo * Multiplier;
@@ -1146,6 +1344,8 @@ public class PinballGame : MonoBehaviour
     {
         if (State != GameState.Playing) return;
         if (overdrive && Time.time >= overdriveUntil) EndOverdrive();
+        if (ScoreValue != lastProgressScore) { lastProgressScore = ScoreValue; Progress.SetMax(Stat.GameScore, ScoreValue); }
+        UpdateCoach();
 
         // Skill shot: the chosen lane blinks until the window closes.
         if (skillArmed)
@@ -1175,6 +1375,7 @@ public class PinballGame : MonoBehaviour
         {
             nextExtra++;
             extraBalls++;
+            Progress.Add(Stat.ExtraBalls);
             Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.85f);
             Ui.Flash(Palette.Accent, 0.6f, 0.15f);
             Ui.Message("EXTRA BALL", Palette.Accent, 1.4f);

@@ -2,54 +2,111 @@ using System;
 
 // Offline synthesizer for the PINPALL soundtrack. Pure C# (no Unity API), so it runs on a worker thread.
 // Renders one 16-bar loop as four synced stereo stems: Drums, Bass, Harmony (pad + arp), Lead.
-// "Neon Ricochet" — A minor, 112 BPM.  Am F C G | Am F C E | F G Am Am | F G C E
+// Songs: "Neon Ricochet" (A minor, 112) and "Chrome Horizon" (D minor, 124).
 public static class Composer
 {
     public const int SampleRate = 44100;
     public const int Stems = 4;           // 0 drums, 1 bass, 2 harmony, 3 lead
-    const double Bpm = 112.0;
     const int Bars = 16, StepsPerBar = 16;
 
-    static readonly int Sps = (int)Math.Round(SampleRate * 60.0 / Bpm / 4.0);  // samples per 16th
-    static readonly int N = Sps * StepsPerBar * Bars;
-    static readonly int SamplesPerBeat = Sps * 4;
-
-    // Chord voicings (MIDI) per bar, and bass roots.
-    static readonly int[][] Chords =
+    // A song is pure data: tempo, a chord voicing + bass root per bar, and a lead melody.
+    public class Song
     {
-        new[] { 57, 60, 64 }, new[] { 53, 57, 60 }, new[] { 55, 60, 64 }, new[] { 55, 59, 62 },
-        new[] { 57, 60, 64 }, new[] { 53, 57, 60 }, new[] { 55, 60, 64 }, new[] { 56, 59, 64 },
-        new[] { 53, 57, 60 }, new[] { 55, 59, 62 }, new[] { 57, 60, 64 }, new[] { 57, 60, 64 },
-        new[] { 53, 57, 60 }, new[] { 55, 59, 62 }, new[] { 55, 60, 64 }, new[] { 56, 59, 64 },
-    };
-    static readonly int[] Roots = { 45, 41, 48, 43, 45, 41, 48, 40, 41, 43, 45, 45, 41, 43, 48, 40 };
+        public string name;
+        public double bpm;
+        public int[][] chords;   // MIDI voicing per bar (3 notes)
+        public int[] roots;      // bass root per bar
+        public int[][] melody;   // per bar: (startStep, lengthSteps, midi)*
+        public int Length => (int)Math.Round(SampleRate * 60.0 / bpm / 4.0) * StepsPerBar * Bars;
+    }
 
-    // Lead melody: per bar, (startStep, lengthSteps, midi).
-    static readonly int[][] Melody =
+    // "Neon Ricochet": A minor, 112 BPM.  Am F C G | Am F C E | F G Am Am | F G C E
+    public static readonly Song NeonRicochet = new()
     {
-        new[] { 0, 6, 76, 6, 2, 74, 8, 4, 72, 12, 4, 69 },
-        new[] { 0, 4, 72, 4, 4, 74, 8, 6, 76, 14, 2, 77 },
-        new[] { 0, 6, 79, 6, 2, 76, 8, 4, 74, 12, 4, 72 },
-        new[] { 0, 8, 74, 8, 4, 71, 12, 4, 74 },
-        new[] { 0, 4, 76, 4, 4, 81, 8, 4, 79, 12, 4, 76 },
-        new[] { 0, 6, 77, 6, 2, 76, 8, 8, 74 },
-        new[] { 0, 4, 72, 4, 2, 74, 6, 2, 76, 8, 8, 79 },
-        new[] { 0, 8, 80, 8, 4, 76, 12, 4, 71 },
-        new[] { 0, 8, 81, 8, 4, 77, 12, 4, 81 },
-        new[] { 0, 8, 83, 8, 4, 79, 12, 4, 74 },
-        new[] { 0, 6, 84, 6, 2, 83, 8, 8, 81 },
-        new[] { 0, 4, 76, 4, 4, 79, 8, 8, 81 },
-        new[] { 0, 4, 77, 4, 4, 81, 8, 6, 84, 14, 2, 83 },
-        new[] { 0, 6, 83, 6, 2, 81, 8, 8, 79 },
-        new[] { 0, 4, 79, 4, 4, 76, 8, 4, 72, 12, 4, 76 },
-        new[] { 0, 8, 80, 8, 4, 83, 12, 4, 80 },
+        name = "NEON RICOCHET", bpm = 112.0,
+        chords = new[]
+        {
+            new[] { 57, 60, 64 }, new[] { 53, 57, 60 }, new[] { 55, 60, 64 }, new[] { 55, 59, 62 },
+            new[] { 57, 60, 64 }, new[] { 53, 57, 60 }, new[] { 55, 60, 64 }, new[] { 56, 59, 64 },
+            new[] { 53, 57, 60 }, new[] { 55, 59, 62 }, new[] { 57, 60, 64 }, new[] { 57, 60, 64 },
+            new[] { 53, 57, 60 }, new[] { 55, 59, 62 }, new[] { 55, 60, 64 }, new[] { 56, 59, 64 },
+        },
+        roots = new[] { 45, 41, 48, 43, 45, 41, 48, 40, 41, 43, 45, 45, 41, 43, 48, 40 },
+        melody = new[]
+        {
+            new[] { 0, 6, 76, 6, 2, 74, 8, 4, 72, 12, 4, 69 },
+            new[] { 0, 4, 72, 4, 4, 74, 8, 6, 76, 14, 2, 77 },
+            new[] { 0, 6, 79, 6, 2, 76, 8, 4, 74, 12, 4, 72 },
+            new[] { 0, 8, 74, 8, 4, 71, 12, 4, 74 },
+            new[] { 0, 4, 76, 4, 4, 81, 8, 4, 79, 12, 4, 76 },
+            new[] { 0, 6, 77, 6, 2, 76, 8, 8, 74 },
+            new[] { 0, 4, 72, 4, 2, 74, 6, 2, 76, 8, 8, 79 },
+            new[] { 0, 8, 80, 8, 4, 76, 12, 4, 71 },
+            new[] { 0, 8, 81, 8, 4, 77, 12, 4, 81 },
+            new[] { 0, 8, 83, 8, 4, 79, 12, 4, 74 },
+            new[] { 0, 6, 84, 6, 2, 83, 8, 8, 81 },
+            new[] { 0, 4, 76, 4, 4, 79, 8, 8, 81 },
+            new[] { 0, 4, 77, 4, 4, 81, 8, 6, 84, 14, 2, 83 },
+            new[] { 0, 6, 83, 6, 2, 81, 8, 8, 79 },
+            new[] { 0, 4, 79, 4, 4, 76, 8, 4, 72, 12, 4, 76 },
+            new[] { 0, 8, 80, 8, 4, 83, 12, 4, 80 },
+        },
     };
 
-    public static int LengthSamples => N;
+    // "Chrome Horizon": D minor, 124 BPM.  Dm Bb F C | Dm Bb C A | Bb C Dm F | Gm Bb C A
+    public static readonly Song ChromeHorizon = new()
+    {
+        name = "CHROME HORIZON", bpm = 124.0,
+        chords = new[]
+        {
+            new[] { 53, 57, 62 }, new[] { 53, 58, 62 }, new[] { 53, 57, 60 }, new[] { 55, 60, 64 },
+            new[] { 53, 57, 62 }, new[] { 53, 58, 62 }, new[] { 55, 60, 64 }, new[] { 57, 61, 64 },
+            new[] { 53, 58, 62 }, new[] { 55, 60, 64 }, new[] { 53, 57, 62 }, new[] { 53, 57, 60 },
+            new[] { 55, 58, 62 }, new[] { 53, 58, 62 }, new[] { 55, 60, 64 }, new[] { 57, 61, 64 },
+        },
+        roots = new[] { 38, 46, 41, 48, 38, 46, 48, 45, 46, 48, 38, 41, 43, 46, 48, 45 },
+        melody = new[]
+        {
+            new[] { 0, 4, 74, 4, 4, 77, 8, 6, 81, 14, 2, 79 },
+            new[] { 0, 6, 82, 6, 2, 81, 8, 8, 77 },
+            new[] { 0, 4, 77, 4, 4, 79, 8, 4, 81, 12, 4, 84 },
+            new[] { 0, 8, 79, 8, 4, 76, 12, 4, 72 },
+            new[] { 0, 4, 74, 4, 2, 77, 6, 2, 81, 8, 8, 86 },
+            new[] { 0, 6, 84, 6, 2, 82, 8, 8, 77 },
+            new[] { 0, 4, 79, 4, 4, 76, 8, 4, 79, 12, 4, 84 },
+            new[] { 0, 8, 81, 8, 4, 76, 12, 4, 73 },
+            new[] { 0, 8, 82, 8, 4, 86, 12, 4, 82 },
+            new[] { 0, 8, 84, 8, 4, 79, 12, 4, 76 },
+            new[] { 0, 6, 81, 6, 2, 79, 8, 8, 77 },
+            new[] { 0, 4, 77, 4, 4, 81, 8, 8, 84 },
+            new[] { 0, 4, 79, 4, 4, 82, 8, 6, 86, 14, 2, 84 },
+            new[] { 0, 6, 82, 6, 2, 81, 8, 8, 77 },
+            new[] { 0, 4, 79, 4, 4, 84, 8, 4, 79, 12, 4, 76 },
+            new[] { 0, 8, 73, 8, 4, 76, 12, 4, 81 },
+        },
+    };
+
+    public static readonly Song[] Songs = { NeonRicochet, ChromeHorizon };
+
+    // Per-render working set (renders run one at a time, on one worker thread).
+    static int Sps, N, SamplesPerBeat;
+    static int[][] Chords, Melody;
+    static int[] Roots;
+    static readonly object renderLock = new();
 
     // Returns interleaved stereo float data for each stem.
-    public static float[][] Render()
+    public static float[][] Render(Song song)
     {
+        lock (renderLock) return RenderLocked(song);
+    }
+
+    static float[][] RenderLocked(Song song)
+    {
+        Sps = (int)Math.Round(SampleRate * 60.0 / song.bpm / 4.0);
+        N = Sps * StepsPerBar * Bars;
+        SamplesPerBeat = Sps * 4;
+        Chords = song.chords; Roots = song.roots; Melody = song.melody;
+
         var L = new float[Stems][];
         var R = new float[Stems][];
         for (int s = 0; s < Stems; s++) { L[s] = new float[N]; R[s] = new float[N]; }
