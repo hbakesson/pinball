@@ -12,7 +12,9 @@ public class Hud : MonoBehaviour
     public GameObject HudRoot, TitleRoot, PauseRoot, EndRoot;
     public TextMeshProUGUI TitleBest, PausePrompt, EndScore, EndBest, EndNewBest, EndBanner;
     public TextMeshProUGUI[] PauseItems;
+    public TextMeshProUGUI TitleBoard, EndBoard, EndEntry;
     TextMeshProUGUI titlePrompt, endPrompt, titleHelp;
+    bool entryPrompts;
     Image fade, flash;
     Coroutine messageCo;
 
@@ -69,6 +71,7 @@ public class Hud : MonoBehaviour
         TitleBest.characterSpacing = 14f;
         var help = titleHelp = Text(TitleRoot.transform, "", 24, Palette.WithAlpha(Palette.Light, 0.5f), new Vector2(0.5f, 0.07f), TextAlignmentOptions.Center);
         help.characterSpacing = 8f;
+        TitleBoard = Board(TitleRoot.transform);
 
         // ---- Pause / settings ----
         PauseRoot = Panel("Pause", transform);
@@ -98,7 +101,17 @@ public class Hud : MonoBehaviour
         EndNewBest.characterSpacing = 16f;
         endPrompt = Text(EndRoot.transform, "SPACE  PLAY AGAIN      ESC  TITLE", 36, Palette.WithAlpha(Palette.Light, 0.75f), new Vector2(0.5f, 0.2f), TextAlignmentOptions.Center);
         endPrompt.characterSpacing = 14f;
+        EndBoard = Board(EndRoot.transform);
+        EndEntry = Text(EndRoot.transform, "", 120, Palette.Accent, new Vector2(0.5f, 0.27f), TextAlignmentOptions.Center);
+        EndEntry.characterSpacing = 30f;
+        EndEntry.gameObject.SetActive(false);
         ApplyPrompts();
+
+        // The high-score table owns the right edge, so centre content shifts left to make room.
+        foreach (var root in new[] { TitleRoot, EndRoot })
+            foreach (RectTransform c in root.transform)
+                if (!c.name.StartsWith("Board") && c.name != "Scrim")
+                    c.anchorMin = c.anchorMax = new Vector2(0.4f, c.anchorMin.y);
 
         // ---- Overlays ----
         flash = Rect(transform, "Flash", new Vector2(0.5f, 0.5f), new Vector2(4000, 3000), new Vector2(0.5f, 0.5f)).gameObject.AddComponent<Image>();
@@ -112,6 +125,9 @@ public class Hud : MonoBehaviour
     public static string LaunchKey => PinballInput.UsingGamepad ? "A" : "SPACE";
 
     // Prompts follow the last device used (keyboard or Xbox controller).
+    // Switch the game-over prompt between "play again" and initials entry.
+    public void SetEntryPrompts(bool on) { entryPrompts = on; ApplyPrompts(); }
+
     void ApplyPrompts()
     {
         bool pad = PinballInput.UsingGamepad;
@@ -122,7 +138,9 @@ public class Hud : MonoBehaviour
         PausePrompt.text = pad
             ? "D-PAD  SELECT / ADJUST     A  CONFIRM     B  RESUME"
             : "UP / DOWN  SELECT     LEFT / RIGHT  ADJUST     ENTER  CONFIRM";
-        endPrompt.text = pad ? "A  PLAY AGAIN      B  TITLE" : "SPACE  PLAY AGAIN      ESC  TITLE";
+        endPrompt.text = entryPrompts
+            ? (pad ? "UP / DOWN  LETTER     LEFT / RIGHT  MOVE     A  OK" : "TYPE YOUR INITIALS     ARROWS  ADJUST     ENTER  OK")
+            : (pad ? "A  PLAY AGAIN      B  TITLE" : "SPACE  PLAY AGAIN      ESC  TITLE");
     }
 
     void OnEnable() => PinballInput.DeviceChanged += ApplyPrompts;
@@ -204,6 +222,24 @@ public class Hud : MonoBehaviour
         rt.anchoredPosition = Vector2.zero;
         return rt;
     }
+
+    // Top-10 table at the right edge (the table itself owns the centre of the frame).
+    static TextMeshProUGUI Board(Transform parent)
+    {
+        var bg = Rect(parent, "BoardBg", new Vector2(0.865f, 0.52f), new Vector2(470, 560), new Vector2(0.5f, 0.5f));
+        bg.gameObject.AddComponent<Image>().color = Palette.WithAlpha(Palette.Shadow, 0.6f);
+        bg.name = "BoardBg";
+        var head = Text(parent, "HIGH SCORES", 34, Palette.Secondary, new Vector2(0.865f, 0.74f), TextAlignmentOptions.Center);
+        head.characterSpacing = 14f;
+        head.name = "BoardHead";
+        var t = Text(parent, "", 30, Palette.Light, new Vector2(0.865f, 0.5f), TextAlignmentOptions.Center);
+        t.characterSpacing = 0f;
+        t.lineSpacing = 18f;
+        t.name = "Board";
+        return t;
+    }
+
+    public static string Mono(string table) => "<mspace=0.6em>" + table + "</mspace>";
 
     static TextMeshProUGUI Text(Transform parent, string text, float size, Color color, Vector2 anchor, TextAlignmentOptions align)
     {

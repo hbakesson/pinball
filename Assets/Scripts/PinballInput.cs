@@ -17,6 +17,20 @@ public static class PinballInput
     const float TriggerPress = 0.35f;
     static float rumbleUntil = -1f;
 
+    // Initials entry: WASD/Space stop acting as menu keys so they can be typed.
+    public static bool TextEntry;
+    static readonly System.Collections.Generic.Queue<char> typed = new();
+    static Keyboard hooked;
+    static void OnText(char c) { if (TextEntry && typed.Count < 8) typed.Enqueue(c); }
+    public static bool TryTypedLetter(out char c)
+    {
+        while (typed.Count > 0) { c = char.ToUpperInvariant(typed.Dequeue()); if (c >= 'A' && c <= 'Z') return true; }
+        c = '\0'; return false;
+    }
+    public static bool ErasePressed => TextEntry && ((K != null && K.backspaceKey.wasPressedThisFrame) || (G != null && G.buttonEast.wasPressedThisFrame));
+    static bool Wasd => !TextEntry;
+    public static bool EntryDonePressed => TextEntry && ((K != null && K.escapeKey.wasPressedThisFrame) || (G != null && G.startButton.wasPressedThisFrame));
+
     static Keyboard K => Keyboard.current;
     static Gamepad G => Gamepad.current;
 
@@ -26,6 +40,9 @@ public static class PinballInput
         DebugLeft = DebugRight = DebugPlunger = DebugNudge = false;
         UsingGamepad = false;
         DeviceChanged = null;
+        TextEntry = false;
+        typed.Clear();
+        hooked = null;
         rumbleUntil = -1f;
     }
 
@@ -66,23 +83,23 @@ public static class PinballInput
         || (G != null && (G.buttonEast.wasPressedThisFrame || G.startButton.wasPressedThisFrame || G.selectButton.wasPressedThisFrame));
 
     public static bool UpPressed =>
-        (K != null && (K.upArrowKey.wasPressedThisFrame || K.wKey.wasPressedThisFrame))
+        (K != null && (K.upArrowKey.wasPressedThisFrame || (Wasd && K.wKey.wasPressedThisFrame)))
         || (G != null && (G.dpad.up.wasPressedThisFrame || G.leftStick.up.wasPressedThisFrame));
 
     public static bool DownPressed =>
-        (K != null && (K.downArrowKey.wasPressedThisFrame || K.sKey.wasPressedThisFrame))
+        (K != null && (K.downArrowKey.wasPressedThisFrame || (Wasd && K.sKey.wasPressedThisFrame)))
         || (G != null && (G.dpad.down.wasPressedThisFrame || G.leftStick.down.wasPressedThisFrame));
 
     public static bool LeftPressed =>
-        (K != null && (K.leftArrowKey.wasPressedThisFrame || K.aKey.wasPressedThisFrame))
+        (K != null && (K.leftArrowKey.wasPressedThisFrame || (Wasd && K.aKey.wasPressedThisFrame)))
         || (G != null && (G.dpad.left.wasPressedThisFrame || G.leftStick.left.wasPressedThisFrame || G.leftShoulder.wasPressedThisFrame));
 
     public static bool RightPressed =>
-        (K != null && (K.rightArrowKey.wasPressedThisFrame || K.dKey.wasPressedThisFrame))
+        (K != null && (K.rightArrowKey.wasPressedThisFrame || (Wasd && K.dKey.wasPressedThisFrame)))
         || (G != null && (G.dpad.right.wasPressedThisFrame || G.leftStick.right.wasPressedThisFrame || G.rightShoulder.wasPressedThisFrame));
 
     public static bool ConfirmPressed =>
-        (K != null && (K.enterKey.wasPressedThisFrame || K.spaceKey.wasPressedThisFrame))
+        (K != null && (K.enterKey.wasPressedThisFrame || K.numpadEnterKey.wasPressedThisFrame || (Wasd && K.spaceKey.wasPressedThisFrame)))
         || (G != null && G.buttonSouth.wasPressedThisFrame);
 
     // ---------------- rumble + device tracking ----------------
@@ -106,6 +123,13 @@ public static class PinballInput
     // Call once per frame (PinballGame.Update).
     public static void Tick()
     {
+        if (K != hooked)
+        {
+            if (hooked != null) hooked.onTextInput -= OnText;
+            hooked = K;
+            if (hooked != null) hooked.onTextInput += OnText;
+        }
+        if (!TextEntry) typed.Clear();
         if (rumbleUntil > 0f && Time.unscaledTime >= rumbleUntil) StopRumble();
 
         bool pad = UsingGamepad;

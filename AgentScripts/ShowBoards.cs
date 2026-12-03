@@ -1,0 +1,11 @@
+using System.Reflection;
+var g = PinballGame.I; var F = BindingFlags.NonPublic | BindingFlags.Instance;
+var list = new System.Collections.Generic.List<HighScores.Entry>();
+string[] n = { "ACE","ZAP","NEO","MAX","JOE","KIT","RAY","SKY","BOB","DOT" };
+for (int i = 0; i < 10; i++) list.Add(new HighScores.Entry { initials = n[i], score = 480000 - i * 41000 });
+typeof(HighScores).GetField("entries", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, list);
+g.StartGame(); await Task.Delay(700);
+typeof(PinballGame).GetProperty("ScoreValue").GetSetMethod(true).Invoke(g, new object[] { 352500 });
+typeof(PinballGame).GetMethod("EndGame", F).Invoke(g, null);
+await Task.Delay(900);
+return "ok";

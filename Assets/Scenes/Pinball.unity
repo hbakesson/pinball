@@ -170,6 +170,10 @@ MonoBehaviour:
   comboPoints: 2500
   comboWindow: 4
   extraBallAt: f8240100400d0300801a0600i
+  overdriveAfterMultiballs: 2
+  overdriveSeconds: 30
+  overdriveScoreMultiplier: 3
+  superJackpotPoints: 100000
 --- !u!4 &886611026
 Transform:
   m_ObjectHideFlags: 0

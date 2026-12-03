@@ -40,6 +40,11 @@ public class PinballGame : MonoBehaviour
     public int comboPoints = 2500;
     public float comboWindow = 4f;
     public int[] extraBallAt = { 75000, 200000, 400000 };
+    [Header("Overdrive (wizard mode)")]
+    public int overdriveAfterMultiballs = 2;
+    public float overdriveSeconds = 30f;
+    public int overdriveScoreMultiplier = 3;
+    public int superJackpotPoints = 100000;
 
     public GameState State { get; private set; } = GameState.Title;
     public int ScoreValue { get; private set; }
@@ -76,6 +81,24 @@ public class PinballGame : MonoBehaviour
     public int ExtraBalls => extraBalls;
     public bool SkillShotArmed => skillArmed;
     public int SkillLane => skillLane;
+
+    // Overdrive: wizard mode unlocked by playing multiballs.
+    int multiballsPlayed;
+    bool overdrive;
+    float overdriveUntil;
+    int overdriveTotal;
+    Glow[] tintGlows;
+    Color[] tintGlowColors, tintLampColors;
+    public bool Overdrive => overdrive;
+    public bool OverdriveReady => !overdrive && multiballsPlayed >= overdriveAfterMultiballs;
+    public int MultiballsPlayed => multiballsPlayed;
+    public float OverdriveSecondsLeft => overdrive ? Mathf.Max(0f, overdriveUntil - Time.time) : 0f;
+
+    // High-score initials entry (game-over screen).
+    bool entering;
+    int entryRank, entryPos;
+    readonly char[] entryChars = new char[3];
+    public bool EnteringInitials => entering;
     int pauseIndex;
     Transform focus;
     CinemachineCamera gameCam, titleCam;
@@ -99,7 +122,7 @@ public class PinballGame : MonoBehaviour
         Time.fixedDeltaTime = 1f / 240f;
         Physics.gravity = gravity;
         Physics.defaultMaxDepenetrationVelocity = 6f;
-        HighScore = PlayerPrefs.GetInt("HighScore", 0);
+        HighScore = HighScores.Best;
 
         BuildLighting();
         BuildCamera();
@@ -341,7 +364,9 @@ public class PinballGame : MonoBehaviour
         State = GameState.Title;
         titleCam.Priority = 20;
         Music.I?.SetMood(Music.Mood.Title);
+        HighScore = HighScores.Best;
         Ui.TitleBest.text = $"BEST  {HighScore:N0}";
+        Ui.TitleBoard.text = Hud.Mono(HighScores.Format());
         Ui.Show(State);
         ResetBalls();
         ParkBall(balls[0]);
@@ -364,6 +389,9 @@ public class PinballGame : MonoBehaviour
         lastShotTime = -10f;
         extraBalls = 0;
         nextExtra = 0;
+        multiballsPlayed = 0;
+        EndOverdrive(silent: true);
+        CancelEntry();
         SetRampLit(false);
         foreach (var r in Table.Rollovers) r.SetLit(false);
         foreach (var t in Table.DropTargets) t.Raise();
@@ -449,7 +477,7 @@ public class PinballGame : MonoBehaviour
             Sfx.I.Play(Sfx.I.Saved, 0.9f, 0f);
             Ui.Message("BALL SAVED", Palette.Primary, 0.8f);
             Ui.Flash(Palette.Primary, 0.25f, 0.2f);
-            if (Multiball)
+            if (Multiball || overdrive)
             {
                 StartCoroutine(AutoLaunch(b, 0.3f));
             }
@@ -488,6 +516,7 @@ public class PinballGame : MonoBehaviour
         Sfx.I.Play(Sfx.I.Drain, 1f, 0f);
         Ui.Message("BALL LOST", Palette.Secondary, 0.8f);
         Shake(new Vector3(0f, -0.25f, 0f));
+        EndOverdrive(silent: true);
         SetMultiballMusic(false);
         Music.I?.Dip();
         yield return new WaitForSeconds(1.6f);
@@ -509,13 +538,10 @@ public class PinballGame : MonoBehaviour
     void EndGame()
     {
         State = GameState.Ended;
-        bool best = ScoreValue > HighScore;
-        if (best)
-        {
-            HighScore = ScoreValue;
-            PlayerPrefs.SetInt("HighScore", HighScore);
-            PlayerPrefs.Save();
-        }
+        EndOverdrive(silent: true);
+        int rank = HighScores.RankFor(ScoreValue);
+        bool best = rank == 0;
+        HighScore = best ? ScoreValue : HighScores.Best;
         ResetBalls();
         EndSkillShot();
         PinballInput.StopRumble();
@@ -523,7 +549,10 @@ public class PinballGame : MonoBehaviour
         Ui.Show(State);
         Ui.EndScore.text = ScoreValue.ToString("N0");
         Ui.EndBest.text = $"BEST  {HighScore:N0}";
+        Ui.EndNewBest.text = "NEW HIGH SCORE";
         Ui.EndNewBest.gameObject.SetActive(best);
+        if (rank >= 0) BeginEntry(rank);
+        else Ui.EndBoard.text = Hud.Mono(HighScores.Format());
         Ui.Flash(best ? Palette.Accent : Palette.Secondary, 0.5f, 0.15f);
         Sfx.I.Play(Sfx.I.Sting, 0.9f, 0f, best ? 1f : 0.75f);
         StartCoroutine(Ui.PopBanner(Ui.EndBanner.rectTransform));
@@ -592,6 +621,7 @@ public class PinballGame : MonoBehaviour
                 UpdatePauseMenu();
                 break;
             case GameState.Ended:
+                if (entering) { UpdateEntry(); break; }
                 if (PinballInput.StartPressed) StartGame();
                 else if (PinballInput.BackPressed) QuitToTitle();
                 break;
@@ -733,7 +763,8 @@ public class PinballGame : MonoBehaviour
     public void Score(int points, Vector3 at, Color color, float shake)
     {
         if (State != GameState.Playing) return;
-        int gained = points * Multiplier;
+        int gained = points * Multiplier * (overdrive ? overdriveScoreMultiplier : 1);
+        if (overdrive) { overdriveTotal += gained; color = Palette.Accent; }
         ScoreValue += gained;
         Effects.Burst(at, color, 10);
         Effects.FloatText("+" + gained.ToString("N0"), at, color);
@@ -829,7 +860,7 @@ public class PinballGame : MonoBehaviour
         if (!Multiball)
         {
             SetRampLit(true);
-            Ui.Message("RAMP LIT", Palette.Accent, 1.0f);
+            Ui.Message(OverdriveReady ? "OVERDRIVE READY" : "RAMP LIT", Palette.Accent, 1.0f);
         }
         else Ui.Message($"+{dropBankBonus * Multiplier:N0}", Palette.Secondary, 0.7f);
         yield return new WaitForSeconds(1.2f);
@@ -844,7 +875,18 @@ public class PinballGame : MonoBehaviour
         StartCoroutine(HabitrailRide(b));
         RegisterShot(b.position);
 
-        if (Multiball)
+        if (overdrive)
+        {
+            int pts = superJackpotPoints * Multiplier;
+            ScoreValue += pts;
+            overdriveTotal += pts;
+            Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 1.2f);
+            Ui.Flash(Palette.Accent, 0.8f, 0.2f);
+            Ui.Message($"SUPER JACKPOT  {pts:N0}", Palette.Accent, 1.3f);
+            Effects.Confetti(b.position, 90);
+            Shake(new Vector3(0f, 0.55f, 0f));
+        }
+        else if (Multiball)
         {
             ScoreValue += jackpotPoints * Multiplier;
             Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f);
@@ -855,7 +897,7 @@ public class PinballGame : MonoBehaviour
         }
         else if (RampLit)
         {
-            StartCoroutine(StartMultiball(b));
+            StartCoroutine(StartMultiball(b, OverdriveReady));
         }
         else
         {
@@ -889,17 +931,34 @@ public class PinballGame : MonoBehaviour
         b.linearVelocity = last.normalized * 5f;
     }
 
-    IEnumerator StartMultiball(Rigidbody rampBall)
+    IEnumerator StartMultiball(Rigidbody rampBall, bool overdriveMode = false)
     {
         multiballStarting = true;
         SetRampLit(false);
-        Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.9f);
-        Ui.Flash(Palette.Accent, 0.7f, 0.2f);
-        Ui.Message("MULTIBALL", Palette.Accent, 1.4f);
-        Effects.Confetti(rampBall.position, 60);
-        Shake(new Vector3(0f, 0.5f, 0f));
+        if (overdriveMode)
+        {
+            overdrive = true;
+            overdriveTotal = 0;
+            overdriveUntil = Time.time + overdriveSeconds;
+            multiballsPlayed = 0;
+            SetOverdriveLook(true);
+            Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.75f);
+            Ui.Flash(Palette.Accent, 0.9f, 0.4f);
+            Ui.Message("OVERDRIVE", Palette.Accent, 1.8f);
+            Effects.Confetti(rampBall.position, 120);
+            Shake(new Vector3(0f, 0.7f, 0f));
+        }
+        else
+        {
+            multiballsPlayed++;
+            Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.9f);
+            Ui.Flash(Palette.Accent, 0.7f, 0.2f);
+            Ui.Message("MULTIBALL", Palette.Accent, 1.4f);
+            Effects.Confetti(rampBall.position, 60);
+            Shake(new Vector3(0f, 0.5f, 0f));
+        }
         SetMultiballMusic(true);
-        ballSaveUntil = Time.time + multiballSaveSeconds;
+        ballSaveUntil = overdriveMode ? overdriveUntil : Time.time + multiballSaveSeconds;
         ballSaveArmed = false;
 
         foreach (var b in balls)
@@ -924,7 +983,128 @@ public class PinballGame : MonoBehaviour
         }
     }
 
-    void SetMultiballMusic(bool on) => Music.I?.SetMood(on ? Music.Mood.Multiball : Music.Mood.Play);
+    void SetMultiballMusic(bool on) =>
+        Music.I?.SetMood(overdrive ? Music.Mood.Overdrive : on ? Music.Mood.Multiball : Music.Mood.Play);
+
+    void EndOverdrive(bool silent = false)
+    {
+        if (!overdrive) return;
+        overdrive = false;
+        SetOverdriveLook(false);
+        if (silent) return;
+        ballSaveUntil = Time.time + 3f;   // short grace as the lights come back
+        Sfx.I.Play(Sfx.I.Sting, 1f, 0f, 1.1f);
+        Ui.Flash(Palette.Accent, 0.5f, 0.3f);
+        Ui.Message($"OVERDRIVE TOTAL  {overdriveTotal:N0}", Palette.Accent, 2f);
+        SetMultiballMusic(Multiball);
+    }
+
+    // Whole table glows gold during overdrive.
+    void SetOverdriveLook(bool on)
+    {
+        if (tintGlows == null)
+        {
+            if (!on) return;
+            tintGlows = Table.Root.GetComponentsInChildren<Glow>(true);
+            tintGlowColors = new Color[tintGlows.Length];
+            tintLampColors = new Color[tintGlows.Length];
+            for (int i = 0; i < tintGlows.Length; i++)
+            {
+                tintGlowColors[i] = tintGlows[i].color;
+                tintLampColors[i] = tintGlows[i].lamp ? tintGlows[i].lamp.color : Color.white;
+            }
+        }
+        for (int i = 0; i < tintGlows.Length; i++)
+        {
+            var g = tintGlows[i];
+            if (!g) continue;
+            g.color = on ? Palette.Accent : tintGlowColors[i];
+            if (g.lamp) g.lamp.color = on ? Palette.Accent : tintLampColors[i];
+            if (on) g.Flash(0.1f);
+        }
+    }
+
+    // ---------------- initials entry ----------------
+
+    void BeginEntry(int rank)
+    {
+        entering = true;
+        entryRank = rank;
+        entryPos = 0;
+        HighScores.LastInitials.CopyTo(0, entryChars, 0, 3);
+        PinballInput.TextEntry = true;
+        Ui.EndNewBest.text = rank == 0 ? "NEW HIGH SCORE!  ENTER INITIALS" : $"#{rank + 1} ON THE TABLE!  ENTER INITIALS";
+        Ui.EndNewBest.gameObject.SetActive(true);
+        Ui.EndEntry.gameObject.SetActive(true);
+        Ui.SetEntryPrompts(true);
+        RefreshEntry();
+    }
+
+    void UpdateEntry()
+    {
+        bool changed = false;
+        while (PinballInput.TryTypedLetter(out char c))
+        {
+            entryChars[entryPos] = c;
+            Sfx.I.Play(Sfx.I.Click, 0.5f);
+            if (entryPos == 2) { FinishEntry(); return; }
+            entryPos++;
+            changed = true;
+        }
+        if (PinballInput.EntryDonePressed) { FinishEntry(); return; }
+        if (PinballInput.UpPressed || PinballInput.DownPressed)
+        {
+            int d = PinballInput.UpPressed ? 1 : -1;
+            entryChars[entryPos] = (char)('A' + ((entryChars[entryPos] - 'A' + d + 26) % 26));
+            Sfx.I.Play(Sfx.I.Click, 0.4f);
+            changed = true;
+        }
+        if (PinballInput.ErasePressed || PinballInput.LeftPressed)
+        {
+            if (entryPos > 0) { entryPos--; changed = true; Sfx.I.Play(Sfx.I.Click, 0.4f, 0f, 0.8f); }
+        }
+        else if (PinballInput.RightPressed || PinballInput.ConfirmPressed)
+        {
+            if (entryPos == 2 && PinballInput.ConfirmPressed) { FinishEntry(); return; }
+            if (entryPos < 2) { entryPos++; changed = true; Sfx.I.Play(Sfx.I.Click, 0.5f); }
+        }
+        if (changed) RefreshEntry();
+        else if (Time.frameCount % 15 == 0) RefreshEntry();   // cursor blink
+    }
+
+    void RefreshEntry()
+    {
+        bool on = Mathf.Repeat(Time.unscaledTime, 0.7f) < 0.45f;
+        string sec = ColorUtility.ToHtmlStringRGB(Palette.Secondary);
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < 3; i++)
+            sb.Append(i == entryPos ? $"<u><color=#{(on ? sec : ColorUtility.ToHtmlStringRGB(Palette.Accent))}>{entryChars[i]}</color></u>" : entryChars[i].ToString());
+        Ui.EndEntry.text = sb.ToString();
+        Ui.EndBoard.text = Hud.Mono(HighScores.Format(entryRank, new string(entryChars), ScoreValue));
+    }
+
+    void FinishEntry()
+    {
+        string ini = new string(entryChars);
+        int rank = HighScores.Insert(ini, ScoreValue);
+        HighScores.LastInitials = ini;
+        HighScore = HighScores.Best;
+        Ui.EndBest.text = $"BEST  {HighScore:N0}";
+        CancelEntry();
+        Ui.EndNewBest.text = rank == 0 ? "NEW HIGH SCORE" : $"#{rank + 1}  {ini}";
+        Ui.EndNewBest.gameObject.SetActive(true);
+        Ui.EndBoard.text = Hud.Mono(HighScores.Format(rank));
+        Sfx.I.Play(Sfx.I.Saved, 1f, 0f);
+        Ui.Flash(Palette.Accent, 0.35f, 0.15f);
+    }
+
+    void CancelEntry()
+    {
+        entering = false;
+        PinballInput.TextEntry = false;
+        if (Ui && Ui.EndEntry) Ui.EndEntry.gameObject.SetActive(false);
+        Ui?.SetEntryPrompts(false);
+    }
 
     public void OnOrbitShot(Vector3 at)
     {
@@ -965,6 +1145,7 @@ public class PinballGame : MonoBehaviour
     void UpdateGuidance()
     {
         if (State != GameState.Playing) return;
+        if (overdrive && Time.time >= overdriveUntil) EndOverdrive();
 
         // Skill shot: the chosen lane blinks until the window closes.
         if (skillArmed)
@@ -1004,9 +1185,17 @@ public class PinballGame : MonoBehaviour
         string goal;
         if (BallInLane && Ball.linearVelocity.sqrMagnitude < 1f && !Multiball)
             goal = skillArmed ? $"HOLD {Hud.LaunchKey} TO LAUNCH  -  AIM FOR THE FLASHING LANE (FLIPPERS MOVE IT)" : $"HOLD {Hud.LaunchKey} TO LAUNCH";
+        else if (overdrive) goal = $"OVERDRIVE  {Mathf.CeilToInt(OverdriveSecondsLeft)}   EVERYTHING x{overdriveScoreMultiplier}  -  RAMP = SUPER JACKPOT";
         else if (Multiball) goal = "MULTIBALL!  SHOOT THE RAMP FOR JACKPOTS";
-        else if (RampLit) goal = "SHOOT THE LIT RAMP TO START MULTIBALL";
-        else if (Mathf.FloorToInt(Time.time / 5f) % 2 == 0)
+        else if (RampLit) goal = OverdriveReady ? "SHOOT THE LIT RAMP TO START OVERDRIVE" : "SHOOT THE LIT RAMP TO START MULTIBALL";
+        else if (Mathf.FloorToInt(Time.time / 5f) % 3 == 2)
+        {
+            int left = overdriveAfterMultiballs - multiballsPlayed;
+            goal = OverdriveReady
+                ? $"OVERDRIVE READY  -  KNOCK DOWN THE TARGETS, THEN SHOOT THE RAMP   {down} / {Table.DropTargets.Count}"
+                : $"PLAY {left} MORE MULTIBALL{(left == 1 ? "" : "S")} TO UNLOCK OVERDRIVE";
+        }
+        else if (Mathf.FloorToInt(Time.time / 5f) % 3 == 0)
             goal = $"KNOCK DOWN THE PINK TARGETS TO LIGHT THE RAMP   {down} / {Table.DropTargets.Count}";
         else
         {

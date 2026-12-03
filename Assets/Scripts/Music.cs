@@ -5,7 +5,7 @@ using UnityEngine;
 // game state, plus a low-pass filter for pause and ball-lost moments. Rendered off the main thread.
 public class Music : MonoBehaviour
 {
-    public enum Mood { Title, Play, Multiball, Paused, Ended }
+    public enum Mood { Title, Play, Multiball, Paused, Ended, Overdrive }
 
     public static Music I { get; private set; }
     public bool Ready { get; private set; }
@@ -22,7 +22,7 @@ public class Music : MonoBehaviour
     readonly float[] level = new float[Composer.Stems];
     float[] targetMix = TitleMix;
     AudioLowPassFilter lowpass;
-    float cutoffTarget = 22000f, dipUntil = -1f;
+    float cutoffTarget = 22000f, dipUntil = -1f, pitchTarget = 1f;
     Task<float[][]> renderTask;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -74,6 +74,10 @@ public class Music : MonoBehaviour
             stems[s].volume = level[s] * gain * 0.9f;
         }
 
+        // Overdrive lifts the whole track (all stems together, so they stay locked).
+        float p = Mathf.MoveTowards(stems[0].pitch, pitchTarget, 0.25f * Time.unscaledDeltaTime);
+        foreach (var st in stems) st.pitch = p;
+
         float want = Time.unscaledTime < dipUntil ? 500f : cutoffTarget;
         // interpolate in log-frequency so sweeps sound even
         float cur = Mathf.Log(lowpass.cutoffFrequency), tgt = Mathf.Log(want);
@@ -97,12 +101,14 @@ public class Music : MonoBehaviour
     public void SetMood(Mood m)
     {
         Current = m;
+        if (m != Mood.Paused) pitchTarget = m == Mood.Overdrive ? 1.06f : 1f;
         switch (m)
         {
             case Mood.Title: targetMix = TitleMix; cutoffTarget = 22000f; break;
             case Mood.Play: targetMix = PlayMix; cutoffTarget = 22000f; break;
             case Mood.Multiball: targetMix = MultiMix; cutoffTarget = 22000f; break;
             case Mood.Paused: cutoffTarget = 700f; break;          // keep the mix, muffle it
+            case Mood.Overdrive: targetMix = MultiMix; cutoffTarget = 22000f; break;
             case Mood.Ended: targetMix = EndMix; cutoffTarget = 22000f; break;
         }
     }
