@@ -37,7 +37,7 @@ public class Fx : MonoBehaviour
         sol.enabled = true;
         sol.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 1f, 1f, 0f));
         var r = go.GetComponent<ParticleSystemRenderer>();
-        r.sharedMaterial = new Material(Shader.Find("Sprites/Default"));
+        r.sharedMaterial = TableBuilder.NewParticleMaterial();
 
         for (int i = 0; i < 12; i++)
         {

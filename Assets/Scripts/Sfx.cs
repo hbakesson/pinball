@@ -20,7 +20,7 @@ public class Sfx : MonoBehaviour
     }
 
     const int Rate = 44100;
-    public AudioClip Bumper, Sling, Flipper, Rollover, Launch, Drain, Sting, Click, Saved, Bed;
+    public AudioClip Bumper, Sling, Flipper, Rollover, Launch, Drain, Sting, Click, Saved, Target, Spin, Nudge, Jackpot, Music;
 
     readonly List<AudioSource> pool = new();
     AudioSource music;
@@ -41,7 +41,11 @@ public class Sfx : MonoBehaviour
         Sting    = Make("sting",    0.42f, StingWave);
         Saved    = Make("saved",    0.3f,  t => Blip(t, 0.3f, 660f, 990f) * 0.7f + Blip(t, 0.3f, 990f, 1320f) * 0.3f);
         Click    = Make("click",    0.02f, t => Noise() * (1f - t / 0.02f) * 0.5f);
-        Bed      = MakeBed(8f);
+        Target   = Make("target",   0.14f, t => (Noise() * 0.6f * Mathf.Exp(-t * 60f) + Mathf.Sin(2f * Mathf.PI * 520f * t) * 0.5f * Mathf.Exp(-t * 25f)));
+        Spin     = Make("spin",     0.03f, t => Mathf.Sin(2f * Mathf.PI * 2400f * t) * Mathf.Exp(-t * 160f) * 0.5f);
+        Nudge    = Make("nudge",    0.18f, t => (Noise() * 0.4f + Mathf.Sin(2f * Mathf.PI * 60f * t)) * Mathf.Exp(-t * 22f) * 0.7f);
+        Jackpot  = Make("jackpot",  0.9f,  JackpotWave);
+        Music    = MakeMusic();
 
         for (int i = 0; i < 12; i++)
         {
@@ -52,14 +56,22 @@ public class Sfx : MonoBehaviour
         }
 
         music = gameObject.AddComponent<AudioSource>();
-        music.clip = Bed;
+        music.clip = Music;
         music.loop = true;
         music.spatialBlend = 0f;
         ApplyMusic();
         music.Play();
     }
 
-    void ApplyMusic() { if (music) music.volume = 0.35f * MusicGain; }
+    void ApplyMusic() { if (music) music.volume = 0.5f * MusicGain; }
+
+    // Multiball: the music lifts a semitone-ish and gets louder.
+    public void SetIntense(bool on)
+    {
+        if (!music) return;
+        music.pitch = on ? 1.06f : 1f;
+        music.volume = (on ? 0.62f : 0.5f) * MusicGain;
+    }
 
     public void Play(AudioClip clip, float volume = 1f, float pitchJitter = 0.08f, float pitch = 1f)
     {
@@ -150,30 +162,91 @@ public class Sfx : MonoBehaviour
         return s * 0.5f;
     }
 
-    // Ambient bed: brown noise room tone + a slow minor-chord pad swell. Seamless-ish loop via crossfade.
-    static AudioClip MakeBed(float seconds)
+    static float JackpotWave(float t)
     {
+        float s = 0f;
+        float[] notes = { 523.25f, 659.25f, 783.99f, 1046.5f };
+        for (int i = 0; i < 4; i++)
+        {
+            float local = t - i * 0.09f;
+            if (local < 0f) continue;
+            float env = Mathf.Clamp01(local / 0.005f) * Mathf.Exp(-local * 3.5f);
+            float ph = 2f * Mathf.PI * notes[i] * local;
+            s += (Mathf.Sign(Mathf.Sin(ph)) * 0.25f + Mathf.Sin(ph) * 0.5f) * env;
+        }
+        return s * 0.35f;
+    }
+
+    // Procedural synthwave loop: 120 BPM, 8 bars (16 s) over Am - F - C - G.
+    // Kick, snare, hats, saw bass, square arpeggio and a soft pad.
+    static AudioClip MakeMusic()
+    {
+        const float bpm = 120f, beat = 60f / bpm, bar = beat * 4f;
+        const int bars = 8;
+        float seconds = bar * bars;
         int n = Mathf.CeilToInt(seconds * Rate);
         var data = new float[n];
-        float brown = 0f;
-        float[] pad = { 110f, 130.81f, 164.81f };
+
+        float[][] chords =
+        {
+            new[] { 110.00f, 130.81f, 164.81f }, // Am
+            new[] { 87.31f, 110.00f, 130.81f },  // F
+            new[] { 130.81f, 164.81f, 196.00f }, // C
+            new[] { 98.00f, 123.47f, 146.83f },  // G
+        };
+        int[] arpPattern = { 0, 1, 2, 1, 0, 2, 1, 2 };
+        var noise = new System.Random(77);
+        float bassLp = 0f, hatHp = 0f, hatPrev = 0f;
+
         for (int i = 0; i < n; i++)
         {
             float t = i / (float)Rate;
-            brown = Mathf.Clamp(brown + Noise() * 0.02f, -1f, 1f) * 0.998f;
-            float swell = 0.5f - 0.5f * Mathf.Cos(2f * Mathf.PI * t / seconds);
-            float p = 0f;
-            foreach (var f in pad) p += Mathf.Sin(2f * Mathf.PI * f * t);
-            data[i] = brown * 0.5f + p / pad.Length * 0.18f * (0.4f + 0.6f * swell);
+            int barIdx = (int)(t / bar);
+            var chord = chords[barIdx % 4];
+            float tb = t % beat;                 // time since beat
+            int beatIdx = (int)(t / beat);
+            float t8 = t % (beat * 0.5f);
+            int i8 = (int)(t / (beat * 0.5f));
+            float t16 = t % (beat * 0.25f);
+            int i16 = (int)(t / (beat * 0.25f));
+            float wn = (float)(noise.NextDouble() * 2.0 - 1.0);
+
+            // Kick: every beat
+            float kf = Mathf.Lerp(150f, 45f, Mathf.Clamp01(tb / 0.12f));
+            float kick = Mathf.Sin(2f * Mathf.PI * kf * tb) * Mathf.Exp(-tb * 18f);
+
+            // Snare: beats 2 and 4
+            float snare = 0f;
+            if (beatIdx % 2 == 1) snare = (wn * 0.7f + Mathf.Sin(2f * Mathf.PI * 190f * tb) * 0.4f) * Mathf.Exp(-tb * 22f);
+
+            // Hats: off-beat 8ths, high-passed noise
+            hatHp = 0.92f * (hatHp + wn - hatPrev); hatPrev = wn;
+            float hat = (i8 % 2 == 1) ? hatHp * Mathf.Exp(-t8 * 70f) : hatHp * Mathf.Exp(-t8 * 160f) * 0.3f;
+
+            // Bass: 8th-note root, octave down, low-passed saw with a short gate
+            float bf = chord[0] * 0.5f;
+            float saw = 2f * ((bf * t) % 1f) - 1f;
+            bassLp += (saw - bassLp) * 0.08f;
+            float bass = bassLp * Mathf.Exp(-t8 * 6f) * (i8 % 2 == 0 ? 1f : 0.75f);
+
+            // Arp: 16ths over chord tones, two octaves up (three in the second half)
+            float oct = barIdx < 4 ? 4f : 8f;
+            float af = chord[arpPattern[i16 % arpPattern.Length]] * oct;
+            float sq = Mathf.Sign(Mathf.Sin(2f * Mathf.PI * af * t));
+            float arp = sq * Mathf.Exp(-t16 * 18f);
+
+            // Pad: sustained chord, slow swell per bar
+            float tbar = t % bar;
+            float swell = Mathf.Sin(Mathf.PI * tbar / bar);
+            float pad = 0f;
+            foreach (var f in chord) pad += Mathf.Sin(2f * Mathf.PI * f * 2f * t) + 0.3f * Mathf.Sin(2f * Mathf.PI * f * 4.01f * t);
+            pad *= swell / chord.Length;
+
+            float mix = kick * 0.55f + snare * 0.22f + hat * 0.07f + bass * 0.32f + arp * 0.06f + pad * 0.1f;
+            data[i] = Mathf.Clamp(mix * 0.9f, -1f, 1f);
         }
-        // crossfade the last 0.5 s into the start so the loop doesn't click
-        int xf = Rate / 2;
-        for (int i = 0; i < xf; i++)
-        {
-            float a = i / (float)xf;
-            data[n - xf + i] = Mathf.Lerp(data[n - xf + i], data[i], a);
-        }
-        var clip = AudioClip.Create("bed", n, 1, Rate, false);
+
+        var clip = AudioClip.Create("music", n, 1, Rate, false);
         clip.SetData(data, 0);
         return clip;
     }

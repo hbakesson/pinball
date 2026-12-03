@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using Unity.Cinemachine;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -15,11 +16,25 @@ public class PinballGame : MonoBehaviour
     [Header("Rules")]
     public int ballsPerGame = 3;
     public float ballSaveSeconds = 6f;
-    public Vector3 gravity = new(0f, -20f, -7.5f);
+    public float multiballSaveSeconds = 10f;
+    public int maxBalls = 3;
+
+    [Header("Physics feel")]
+    public Vector3 gravity = new(0f, -24f, -9.5f);   // heavier, faster table than the first pass
+    public float flipperSpeed = 2400f;                // degrees per second
+    public float bumperKick = 15f;
+    public float slingKick = 12f;
+    public float ballMaxSpeed = 40f;
+    public float plungerMax = 33f;
+    public float nudgeStrength = 2.6f;
+    public float nudgeCooldown = 0.6f;
 
     [Header("Scoring")]
     public int rolloverPoints = 500;
     public int laneCompleteBonus = 5000;
+    public int rampPoints = 2500;
+    public int jackpotPoints = 25000;
+    public int dropBankBonus = 3000;
     public int maxMultiplier = 5;
 
     public GameState State { get; private set; } = GameState.Title;
@@ -27,15 +42,24 @@ public class PinballGame : MonoBehaviour
     public int BallNumber { get; private set; }
     public int Multiplier { get; private set; } = 1;
     public int HighScore { get; private set; }
-    public Rigidbody Ball { get; private set; }
     public TableBuilder Table { get; private set; }
     public Hud Ui { get; private set; }
     public Fx Effects { get; private set; }
+    public bool RampLit { get; private set; }
+    public bool Multiball => active.Count > 1 || multiballStarting;
+    public int ActiveBalls => active.Count;
+    public IReadOnlyList<Rigidbody> ActiveBallList => active;
 
+    // Primary ball (first in play) — kept for tools and tests.
+    public Rigidbody Ball => active.Count > 0 ? active[0] : balls.Count > 0 ? balls[0] : null;
+
+    readonly List<Rigidbody> balls = new();
+    readonly List<Rigidbody> active = new();
+    readonly Dictionary<Rigidbody, float> stillTimers = new();
     float displayedScore;
     float ballSaveUntil = -1f;
-    bool ballSaveArmed, ballLive, draining;
-    float stillTimer;
+    bool ballSaveArmed, draining, multiballStarting;
+    float lastNudge = -10f;
     int pauseIndex;
     Transform focus;
     CinemachineCamera gameCam, titleCam;
@@ -49,7 +73,7 @@ public class PinballGame : MonoBehaviour
     static void ResetStatics()
     {
         I = null;
-        PinballInput.DebugLeft = PinballInput.DebugRight = PinballInput.DebugPlunger = false;
+        PinballInput.DebugLeft = PinballInput.DebugRight = PinballInput.DebugPlunger = PinballInput.DebugNudge = false;
     }
 
     void Awake()
@@ -69,10 +93,11 @@ public class PinballGame : MonoBehaviour
 
         Table = new TableBuilder();
         Table.Build(transform);
+        ApplyPhysicsFeel();
         foreach (var g in FindObjectsByType<Glow>(FindObjectsSortMode.None))
             if (g.name == "ShootAgainLamp") shootAgainLamp = g;
 
-        BuildBall();
+        for (int i = 0; i < maxBalls; i++) balls.Add(CreateBall(i));
 
         Effects = new GameObject("Fx").AddComponent<Fx>();
         Effects.transform.SetParent(transform, false);
@@ -87,6 +112,16 @@ public class PinballGame : MonoBehaviour
     {
         EnterTitle();
         yield return Ui.FadeIn(0.6f);
+    }
+
+    void ApplyPhysicsFeel()
+    {
+        Physics.gravity = gravity;
+        foreach (var f in GetComponentsInChildren<Flipper>()) f.speed = flipperSpeed;
+        foreach (var b in GetComponentsInChildren<PopBumper>()) b.kick = bumperKick;
+        foreach (var s in GetComponentsInChildren<Slingshot>()) s.kick = slingKick;
+        if (Table.Plunger) Table.Plunger.maxSpeed = plungerMax;
+        foreach (var b in balls) b.maxLinearVelocity = ballMaxSpeed;
     }
 
     // ---------------- setup ----------------
@@ -189,10 +224,10 @@ public class PinballGame : MonoBehaviour
         vol.sharedProfile = profile;
     }
 
-    void BuildBall()
+    Rigidbody CreateBall(int index)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        go.name = "Ball";
+        go.name = "Ball" + index;
         go.tag = "Player";
         go.transform.SetParent(transform, false);
         go.transform.localScale = Vector3.one * 0.5f;
@@ -203,19 +238,19 @@ public class PinballGame : MonoBehaviour
             bounceCombine = PhysicsMaterialCombine.Average, frictionCombine = PhysicsMaterialCombine.Minimum,
         };
 
-        Ball = go.AddComponent<Rigidbody>();
-        Ball.mass = 0.1f;
-        Ball.linearDamping = 0.05f;
-        Ball.angularDamping = 0.1f;
-        Ball.interpolation = RigidbodyInterpolation.Interpolate;
-        Ball.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
-        Ball.maxLinearVelocity = 34f;
+        var rb = go.AddComponent<Rigidbody>();
+        rb.mass = 0.1f;
+        rb.linearDamping = 0.04f;
+        rb.angularDamping = 0.1f;
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
+        rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+        rb.maxLinearVelocity = ballMaxSpeed;
 
         var trail = go.AddComponent<TrailRenderer>();
         trail.time = 0.18f;
         trail.minVertexDistance = 0.05f;
         trail.widthCurve = AnimationCurve.EaseInOut(0f, 0.35f, 1f, 0f);
-        trail.sharedMaterial = new Material(Shader.Find("Sprites/Default"));
+        trail.sharedMaterial = TableBuilder.NewParticleMaterial();
         trail.colorGradient = new Gradient
         {
             colorKeys = new[] { new GradientColorKey(Palette.Accent, 0f), new GradientColorKey(Palette.Secondary, 1f) },
@@ -231,7 +266,8 @@ public class PinballGame : MonoBehaviour
         pl.intensity = 2.5f;
         pl.shadows = LightShadows.None;
 
-        ParkBall();
+        go.SetActive(false);
+        return rb;
     }
 
     // ---------------- state machine ----------------
@@ -241,15 +277,14 @@ public class PinballGame : MonoBehaviour
         Time.timeScale = 1f;
         State = GameState.Title;
         titleCam.Priority = 20;
+        SetMultiballMusic(false);
         Ui.TitleBest.text = $"BEST  {HighScore:N0}";
         Ui.Show(State);
-        ParkBall();
+        ResetBalls();
+        ParkBall(balls[0]);
     }
 
-    public void StartGame()
-    {
-        StartCoroutine(StartGameRoutine());
-    }
+    public void StartGame() => StartCoroutine(StartGameRoutine());
 
     IEnumerator StartGameRoutine()
     {
@@ -257,78 +292,134 @@ public class PinballGame : MonoBehaviour
         Sfx.I.Play(Sfx.I.Click, 0.7f, 0f);
         bool faded = State != GameState.Title;
         if (faded) yield return Ui.FadeOut();
+        StopCoroutineSafe();
         ScoreValue = 0;
         displayedScore = 0f;
         Multiplier = 1;
         BallNumber = 1;
+        SetRampLit(false);
         foreach (var r in Table.Rollovers) r.SetLit(false);
+        foreach (var t in Table.DropTargets) t.Raise();
         titleCam.Priority = 0;
         State = GameState.Playing;
+        SetMultiballMusic(false);
         Ui.Show(State);
         RefreshHud();
         ServeBall();
         if (faded) yield return Ui.FadeIn();
     }
 
+    void StopCoroutineSafe()
+    {
+        multiballStarting = false;
+        draining = false;
+    }
+
+    void ResetBalls()
+    {
+        foreach (var b in balls)
+        {
+            if (b.isKinematic) b.isKinematic = false;
+            b.gameObject.SetActive(false);
+        }
+        active.Clear();
+        stillTimers.Clear();
+    }
+
     void ServeBall()
     {
-        ParkBall();
-        ballLive = true;
+        ResetBalls();
+        var b = balls[0];
+        ParkBall(b);
+        active.Add(b);
         draining = false;
         ballSaveArmed = true;
         ballSaveUntil = -1f;
         Ui.Message($"BALL {BallNumber}", Palette.Light, 0.6f);
     }
 
-    void ParkBall()
+    void ParkBall(Rigidbody b)
     {
-        if (!Ball) return;
-        Ball.linearVelocity = Vector3.zero;
-        Ball.angularVelocity = Vector3.zero;
-        Ball.position = TableBuilder.BallSpawn;
-        Ball.transform.position = TableBuilder.BallSpawn;
-        var trail = Ball.GetComponent<TrailRenderer>();
+        if (!b) return;
+        b.gameObject.SetActive(true);
+        if (b.isKinematic) b.isKinematic = false;
+        b.linearVelocity = Vector3.zero;
+        b.angularVelocity = Vector3.zero;
+        b.position = TableBuilder.BallSpawn;
+        b.transform.position = TableBuilder.BallSpawn;
+        var trail = b.GetComponent<TrailRenderer>();
         if (trail) trail.Clear();
-        Ball.gameObject.SetActive(true);
     }
 
-    public bool BallInLane => Ball && Ball.position.x > 4.25f && Ball.position.z < -8.2f;
+    static bool InLane(Rigidbody b) => b && b.gameObject.activeSelf && b.position.x > 4.25f && b.position.z < -8.2f;
+    public bool BallInLane => InLane(Ball);
 
     public void Launch(float speed)
     {
-        if (State != GameState.Playing || !BallInLane || Ball.linearVelocity.magnitude > 1.5f) return;
-        Ball.linearVelocity = new Vector3(0f, 0f, speed);
-        Sfx.I.Play(Sfx.I.Launch, 0.8f, 0.05f, Mathf.Lerp(0.8f, 1.2f, Mathf.InverseLerp(12f, 30f, speed)));
-        if (ballSaveArmed)
+        if (State != GameState.Playing) return;
+        foreach (var b in active)
         {
-            ballSaveArmed = false;
-            ballSaveUntil = Time.time + ballSaveSeconds;
-        }
-    }
-
-    public void OnDrain()
-    {
-        if (State != GameState.Playing || draining || !ballLive) return;
-        if (Time.time < ballSaveUntil)
-        {
-            ballSaveUntil = -1f;
-            ballSaveArmed = true;
-            Sfx.I.Play(Sfx.I.Saved, 0.9f, 0f);
-            Ui.Message("BALL SAVED", Palette.Primary);
-            Ui.Flash(Palette.Primary, 0.25f, 0.2f);
-            ParkBall();
+            if (!InLane(b) || b.linearVelocity.magnitude > 1.5f) continue;
+            b.linearVelocity = new Vector3(0f, 0f, speed);
+            Sfx.I.Play(Sfx.I.Launch, 0.8f, 0.05f, Mathf.Lerp(0.8f, 1.2f, Mathf.InverseLerp(12f, plungerMax, speed)));
+            if (ballSaveArmed)
+            {
+                ballSaveArmed = false;
+                ballSaveUntil = Time.time + ballSaveSeconds;
+            }
             return;
         }
-        StartCoroutine(DrainRoutine());
     }
 
-    IEnumerator DrainRoutine()
+    public void OnDrain(Rigidbody b)
+    {
+        if (State != GameState.Playing || draining || !active.Contains(b)) return;
+
+        if (Time.time < ballSaveUntil)
+        {
+            Sfx.I.Play(Sfx.I.Saved, 0.9f, 0f);
+            Ui.Message("BALL SAVED", Palette.Primary, 0.8f);
+            Ui.Flash(Palette.Primary, 0.25f, 0.2f);
+            if (Multiball)
+            {
+                StartCoroutine(AutoLaunch(b, 0.3f));
+            }
+            else
+            {
+                ballSaveUntil = -1f;
+                ballSaveArmed = true;
+                ParkBall(b);
+            }
+            return;
+        }
+
+        if (active.Count > 1)
+        {
+            // One of several balls lost: keep playing.
+            active.Remove(b);
+            b.gameObject.SetActive(false);
+            Sfx.I.Play(Sfx.I.Drain, 0.6f, 0f, 1.2f);
+            if (active.Count == 1 && !multiballStarting)
+            {
+                SetMultiballMusic(false);
+                SetRampLit(false);
+                Ui.Message("MULTIBALL OVER", Palette.Secondary, 0.9f);
+            }
+            return;
+        }
+
+        StartCoroutine(DrainRoutine(b));
+    }
+
+    IEnumerator DrainRoutine(Rigidbody b)
     {
         draining = true;
-        ballLive = false;
+        active.Remove(b);
+        b.gameObject.SetActive(false);
         Sfx.I.Play(Sfx.I.Drain, 1f, 0f);
         Ui.Message("BALL LOST", Palette.Secondary, 0.8f);
         impulse.GenerateImpulse(new Vector3(0f, -0.25f, 0f));
+        SetMultiballMusic(false);
         yield return new WaitForSeconds(1.6f);
         if (State != GameState.Playing) yield break;
         BallNumber++;
@@ -346,7 +437,7 @@ public class PinballGame : MonoBehaviour
             PlayerPrefs.SetInt("HighScore", HighScore);
             PlayerPrefs.Save();
         }
-        Ball.gameObject.SetActive(false);
+        ResetBalls();
         Ui.Show(State);
         Ui.EndScore.text = ScoreValue.ToString("N0");
         Ui.EndBest.text = $"BEST  {HighScore:N0}";
@@ -397,6 +488,7 @@ public class PinballGame : MonoBehaviour
                 break;
             case GameState.Playing:
                 if (PinballInput.PausePressed) Pause();
+                else if (PinballInput.NudgePressed) Nudge();
                 break;
             case GameState.Paused:
                 UpdatePauseMenu();
@@ -417,35 +509,57 @@ public class PinballGame : MonoBehaviour
 
         if (Table.Plunger) Ui.PowerFill.localScale = new Vector3(1f, Table.Plunger.Charge, 1f);
         if (shootAgainLamp) shootAgainLamp.SetIdle(Time.time < ballSaveUntil ? (Mathf.PingPong(Time.time * 4f, 1f) * 3f + 0.5f) : 0.25f);
+        if (Table.RampLamp) Table.RampLamp.SetIdle(RampLit || Multiball ? Mathf.PingPong(Time.time * (Multiball ? 6f : 3f), 1f) * 4f + 0.4f : 0.2f);
     }
 
     void FixedUpdate()
     {
-        if (State != GameState.Playing || !ballLive || draining || !Ball.gameObject.activeSelf) return;
+        if (State != GameState.Playing || draining) return;
 
-        // Escaped the table somehow: re-serve without penalty.
-        var p = Ball.position;
-        if (p.y < -1f || p.y > 2f || Mathf.Abs(p.x) > 6f || p.z < -11.5f || p.z > 11f) { ParkBall(); return; }
-
-        // Stuck detection (outside the plunger lane): nudge.
-        if (!BallInLane && Ball.linearVelocity.sqrMagnitude < 0.01f)
+        for (int i = active.Count - 1; i >= 0; i--)
         {
-            stillTimer += Time.fixedDeltaTime;
-            if (stillTimer > 3f)
+            var b = active[i];
+            if (!b.gameObject.activeSelf || b.isKinematic) continue;
+
+            // Escaped the table somehow: re-serve without penalty.
+            var p = b.position;
+            if (p.y < -1f || p.y > 2.5f || Mathf.Abs(p.x) > 6f || p.z < -11.5f || p.z > 11f)
             {
-                stillTimer = 0f;
-                Ball.linearVelocity = new Vector3(Random.Range(-3f, 3f), 0f, Random.Range(2f, 4f));
-                impulse.GenerateImpulse(new Vector3(0.2f, 0f, 0f));
+                if (Multiball) StartCoroutine(AutoLaunch(b, 0.2f)); else ParkBall(b);
+                continue;
             }
+
+            // Stuck detection (outside the plunger lane): nudge.
+            stillTimers.TryGetValue(b, out float still);
+            if (!InLane(b) && b.linearVelocity.sqrMagnitude < 0.01f)
+            {
+                still += Time.fixedDeltaTime;
+                if (still > 3f)
+                {
+                    still = 0f;
+                    b.linearVelocity = new Vector3(Random.Range(-3f, 3f), 0f, Random.Range(2f, 4f));
+                    impulse.GenerateImpulse(new Vector3(0.2f, 0f, 0f));
+                }
+            }
+            else still = 0f;
+            stillTimers[b] = still;
         }
-        else stillTimer = 0f;
+
+        // Multiball: balls waiting in the lane launch themselves.
+        if (Multiball)
+            foreach (var b in active)
+                if (InLane(b) && b.linearVelocity.sqrMagnitude < 0.05f && !multiballStarting)
+                    b.linearVelocity = new Vector3(0f, 0f, Random.Range(26f, 30f));
     }
 
     void LateUpdate()
     {
-        if (Ball && Ball.gameObject.activeSelf && State == GameState.Playing)
+        if (State == GameState.Playing && active.Count > 0)
         {
-            float z = Mathf.Clamp(-1.5f + Ball.position.z * 0.3f, -4.2f, 2.2f);
+            // Track the ball closest to the flippers — that's the one the player has to save.
+            float minZ = float.MaxValue;
+            foreach (var b in active) if (b.gameObject.activeSelf) minZ = Mathf.Min(minZ, b.position.z);
+            float z = Mathf.Clamp(-1.5f + minZ * 0.3f, -4.2f, 2.2f);
             focus.position = new Vector3(-0.3f, 0f, z);
         }
 
@@ -454,6 +568,17 @@ public class PinballGame : MonoBehaviour
         var center = new Vector3(0f, 0f, 0.5f);
         titleCam.transform.position = center + new Vector3(Mathf.Sin(a) * 17f, 9.5f, -Mathf.Cos(a) * 17f);
         titleCam.transform.rotation = Quaternion.LookRotation(center + Vector3.up * 0.8f - titleCam.transform.position);
+    }
+
+    void Nudge()
+    {
+        if (Time.time - lastNudge < nudgeCooldown) return;
+        lastNudge = Time.time;
+        foreach (var b in active)
+            if (b.gameObject.activeSelf && !b.isKinematic && !InLane(b))
+                b.linearVelocity += new Vector3(Random.Range(-0.6f, 0.6f), 0f, 1f) * nudgeStrength;
+        Sfx.I.Play(Sfx.I.Nudge, 0.8f);
+        impulse.GenerateImpulse(new Vector3(0f, 0f, 0.45f));
     }
 
     void UpdatePauseMenu()
@@ -517,6 +642,13 @@ public class PinballGame : MonoBehaviour
         Ui.Punch(Ui.ScoreText.rectTransform, 0.06f);
     }
 
+    // For rapid small scores (spinner): no popups, just the counter.
+    public void ScoreQuiet(int points)
+    {
+        if (State != GameState.Playing) return;
+        ScoreValue += points * Multiplier;
+    }
+
     public void OnRollover(Rollover r)
     {
         if (State != GameState.Playing) return;
@@ -561,6 +693,118 @@ public class PinballGame : MonoBehaviour
         for (int i = 0; i < rs.Count; i++)
             rs[i].SetLit(left ? lit[(i + 1) % rs.Count] : lit[(i - 1 + rs.Count) % rs.Count]);
     }
+
+    public void OnDropTarget(DropTarget t, Vector3 at)
+    {
+        if (State != GameState.Playing) return;
+        Score(t.points, at, Palette.Secondary, 0.04f);
+        foreach (var x in Table.DropTargets) if (!x.Down) return;
+        StartCoroutine(DropBankComplete());
+    }
+
+    IEnumerator DropBankComplete()
+    {
+        ScoreValue += dropBankBonus * Multiplier;
+        Sfx.I.Play(Sfx.I.Sting, 0.9f, 0f, 1.12f);
+        Ui.Flash(Palette.Secondary, 0.4f, 0.1f);
+        if (!Multiball)
+        {
+            SetRampLit(true);
+            Ui.Message("RAMP LIT", Palette.Accent, 1.0f);
+        }
+        else Ui.Message($"+{dropBankBonus * Multiplier:N0}", Palette.Secondary, 0.7f);
+        yield return new WaitForSeconds(1.2f);
+        foreach (var x in Table.DropTargets) x.Raise();
+    }
+
+    void SetRampLit(bool on) => RampLit = on;
+
+    public void OnRampMade(Rigidbody b)
+    {
+        if (State != GameState.Playing || !active.Contains(b)) return;
+        StartCoroutine(HabitrailRide(b));
+
+        if (Multiball)
+        {
+            ScoreValue += jackpotPoints * Multiplier;
+            Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f);
+            Ui.Flash(Palette.Accent, 0.7f, 0.15f);
+            Ui.Message($"JACKPOT  {jackpotPoints * Multiplier:N0}", Palette.Accent, 1.2f);
+            Effects.Confetti(b.position, 50);
+            impulse.GenerateImpulse(new Vector3(0f, 0.4f, 0f));
+        }
+        else if (RampLit)
+        {
+            StartCoroutine(StartMultiball(b));
+        }
+        else
+        {
+            Sfx.I.Play(Sfx.I.Rollover, 1f, 0f, 0.7f);
+            Score(rampPoints, b.position, Palette.Primary, 0.05f);
+            Ui.Message("RAMP", Palette.Primary, 0.5f);
+        }
+    }
+
+    IEnumerator HabitrailRide(Rigidbody b)
+    {
+        var path = Table.HabitrailPath;
+        b.linearVelocity = Vector3.zero;
+        b.angularVelocity = Vector3.zero;
+        b.isKinematic = true;
+        const float speed = 9f;
+        for (int i = 0; i < path.Length - 1; i++)
+        {
+            var a = path[i]; var c = path[i + 1];
+            float d = Vector3.Distance(a, c) / speed;
+            for (float t = 0f; t < d; t += Time.fixedDeltaTime)
+            {
+                if (!b.gameObject.activeSelf) yield break;
+                b.MovePosition(Vector3.Lerp(a, c, t / d));
+                yield return new WaitForFixedUpdate();
+            }
+        }
+        if (!b.gameObject.activeSelf) yield break;
+        b.isKinematic = false;
+        var last = path[^1] - path[^2];
+        b.linearVelocity = last.normalized * 5f;
+    }
+
+    IEnumerator StartMultiball(Rigidbody rampBall)
+    {
+        multiballStarting = true;
+        SetRampLit(false);
+        Sfx.I.Play(Sfx.I.Jackpot, 1f, 0f, 0.9f);
+        Ui.Flash(Palette.Accent, 0.7f, 0.2f);
+        Ui.Message("MULTIBALL", Palette.Accent, 1.4f);
+        Effects.Confetti(rampBall.position, 60);
+        impulse.GenerateImpulse(new Vector3(0f, 0.5f, 0f));
+        SetMultiballMusic(true);
+        ballSaveUntil = Time.time + multiballSaveSeconds;
+        ballSaveArmed = false;
+
+        foreach (var b in balls)
+        {
+            if (active.Contains(b)) continue;
+            yield return new WaitForSeconds(0.7f);
+            if (State != GameState.Playing) break;
+            active.Add(b);
+            yield return AutoLaunch(b, 0.1f);
+        }
+        multiballStarting = false;
+    }
+
+    IEnumerator AutoLaunch(Rigidbody b, float delay)
+    {
+        ParkBall(b);
+        yield return new WaitForSeconds(delay);
+        if (State == GameState.Playing && b.gameObject.activeSelf && InLane(b))
+        {
+            b.linearVelocity = new Vector3(0f, 0f, Random.Range(26f, 30f));
+            Sfx.I.Play(Sfx.I.Launch, 0.7f);
+        }
+    }
+
+    void SetMultiballMusic(bool on) => Sfx.I?.SetIntense(on);
 
     void RefreshHud()
     {

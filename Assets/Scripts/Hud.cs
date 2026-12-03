@@ -63,7 +63,7 @@ public class Hud : MonoBehaviour
         titlePrompt.characterSpacing = 18f;
         TitleBest = Text(TitleRoot.transform, "BEST 0", 34, Palette.Primary, new Vector2(0.5f, 0.42f), TextAlignmentOptions.Center);
         TitleBest.characterSpacing = 14f;
-        var help = Text(TitleRoot.transform, "FLIPPERS  SHIFT / Z  M / ARROWS     PLUNGER  HOLD SPACE     PAUSE  ESC", 24, Palette.WithAlpha(Palette.Light, 0.5f), new Vector2(0.5f, 0.07f), TextAlignmentOptions.Center);
+        var help = Text(TitleRoot.transform, "FLIPPERS  SHIFT / Z  / ARROWS     PLUNGER  HOLD SPACE     NUDGE  UP / N     PAUSE  ESC", 24, Palette.WithAlpha(Palette.Light, 0.5f), new Vector2(0.5f, 0.07f), TextAlignmentOptions.Center);
         help.characterSpacing = 8f;
 
         // ---- Pause / settings ----

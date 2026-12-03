@@ -4,6 +4,7 @@ public class Drain : MonoBehaviour
 {
     void OnTriggerEnter(Collider other)
     {
-        if (other.CompareTag("Player")) PinballGame.I?.OnDrain();
+        var rb = other.attachedRigidbody;
+        if (rb && rb.CompareTag("Player")) PinballGame.I?.OnDrain(rb);
     }
 }

@@ -17,6 +17,9 @@ public static class PinballInput
     public static bool Plunger =>
         DebugPlunger || (K != null && (K.spaceKey.isPressed || K.downArrowKey.isPressed || K.sKey.isPressed));
 
+    public static bool DebugNudge;
+    public static bool NudgePressed => DebugNudge || (K != null && (K.upArrowKey.wasPressedThisFrame || K.wKey.wasPressedThisFrame || K.nKey.wasPressedThisFrame));
+
     public static bool StartPressed => K != null && (K.spaceKey.wasPressedThisFrame || K.enterKey.wasPressedThisFrame);
     public static bool PausePressed => K != null && (K.escapeKey.wasPressedThisFrame || K.pKey.wasPressedThisFrame);
     public static bool BackPressed => K != null && K.escapeKey.wasPressedThisFrame;

@@ -14,15 +14,28 @@ public class TableBuilder
     public Plunger Plunger;
     public readonly List<Rollover> Rollovers = new();
     public readonly List<Glow> AmbientGlows = new();
+    public readonly List<DropTarget> DropTargets = new();
+    public Glow RampLamp;
+    public Vector3[] HabitrailPath;
 
     PhysicsMaterial wallPhys, flipperPhys, floorPhys;
     readonly Dictionary<string, Material> mats = new();
     static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
 
+    // Templates live in Resources so player builds keep the shader variants (emission, particles).
+    static Material litTemplate, particleTemplate;
+
+    public static Material NewParticleMaterial()
+    {
+        if (!particleTemplate) particleTemplate = Resources.Load<Material>("PinpallParticle");
+        return particleTemplate ? new Material(particleTemplate) : new Material(Shader.Find("Sprites/Default"));
+    }
+
     public static Material NewLit(Color baseColor, float smoothness = 0.5f, float metallic = 0f, Color? emission = null)
     {
-        var src = GraphicsSettings.currentRenderPipeline ? GraphicsSettings.currentRenderPipeline.defaultMaterial : null;
+        if (!litTemplate) litTemplate = Resources.Load<Material>("PinpallLit");
+        var src = litTemplate ? litTemplate : GraphicsSettings.currentRenderPipeline ? GraphicsSettings.currentRenderPipeline.defaultMaterial : null;
         var m = src ? new Material(src) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
         m.SetColor(BaseColorId, baseColor);
         m.SetFloat("_Smoothness", smoothness);
@@ -32,6 +45,11 @@ public class TableBuilder
             m.EnableKeyword("_EMISSION");
             m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             m.SetColor(EmissionId, emission.Value);
+        }
+        else
+        {
+            m.DisableKeyword("_EMISSION");
+            m.SetColor(EmissionId, Color.black);
         }
         return m;
     }
@@ -59,6 +77,9 @@ public class TableBuilder
         BuildTopLanes();
         BuildFlippers();
         BuildPlungerAndDrain();
+        BuildRamp();
+        BuildSpinner();
+        BuildDropTargets();
         BuildGlass();
     }
 
@@ -308,9 +329,153 @@ public class TableBuilder
     {
         var glass = new GameObject("Glass");
         glass.transform.SetParent(Root, false);
-        glass.transform.localPosition = new Vector3(0f, 0.62f + 0.05f, 0f);
+        glass.transform.localPosition = new Vector3(0f, 1.65f, 0f);
         var bc = glass.AddComponent<BoxCollider>();
         bc.size = new Vector3(10.4f, 0.1f, 21f);
+    }
+
+    // ---------------- ramp, spinner, drop targets ----------------
+
+    // Raised ramp on the left: entrance at z = -0.5 facing the flippers, climbs to y = 1.0 at z = 4.6.
+    // A trigger at the top hands the ball to a wire habitrail that drops it into the left inlane.
+    void BuildRamp()
+    {
+        const float x0 = -3.6f, x1 = -2.35f, zStart = -0.5f, zEnd = 4.6f, top = 1.0f;
+        var surfaceMat = NewLit(Palette.Rails, 0.85f, 0.3f, Palette.Primary * 0.15f);
+
+        // Surface: a thin sloped mesh that starts just below the playfield so the ball rolls on smoothly.
+        var surf = new GameObject("RampSurface");
+        surf.transform.SetParent(Root, false);
+        var m = new Mesh();
+        m.vertices = new[]
+        {
+            new Vector3(x0, -0.02f, zStart - 0.15f), new Vector3(x1, -0.02f, zStart - 0.15f),
+            new Vector3(x1, top, zEnd), new Vector3(x0, top, zEnd),
+        };
+        m.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+        m.RecalculateNormals();
+        m.RecalculateBounds();
+        surf.AddComponent<MeshFilter>().sharedMesh = m;
+        surf.AddComponent<MeshRenderer>().sharedMaterial = surfaceMat;
+        var mc = surf.AddComponent<MeshCollider>();
+        mc.sharedMesh = m;
+        mc.sharedMaterial = floorPhys;
+        // underside so it reads solid from the title orbit
+        var under = Box("RampSkirt", new Vector3((x0 + x1) * 0.5f, top * 0.5f - 0.02f, zEnd - 0.05f), new Vector3(x1 - x0, top, 0.1f), Mat("cabinet", Palette.Rails));
+        Destroy(under);
+
+        // Side rails (sloped walls) with glow caps
+        var railMat = Mat("wall", Palette.Rails, 0.6f, 0.3f);
+        var capMat = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Primary);
+        foreach (var x in new[] { x0 - 0.06f, x1 + 0.06f })
+        {
+            var a = new Vector3(x, 0f, zStart); var b = new Vector3(x, top, zEnd);
+            var rail = SlopedBox("RampRail", a, b, 0.12f, 0.45f, railMat);
+            rail.GetComponent<Collider>().sharedMaterial = wallPhys;
+            var cap = SlopedBox("RampRailGlow", a + Vector3.up * 0.45f, b + Vector3.up * 0.45f, 0.06f, 0.04f, capMat);
+            Destroy(cap);
+        }
+        var g = AddGlowShared(capMat, Palette.Primary);
+        if (g) AmbientGlows.Add(g);
+
+        // Back stop at the top so a too-hot shot can't fly off
+        var stop = Box("RampStop", new Vector3((x0 + x1) * 0.5f, top + 0.25f, zEnd + 0.08f), new Vector3(x1 - x0 + 0.24f, 0.5f, 0.12f), railMat);
+        stop.GetComponent<Collider>().sharedMaterial = wallPhys;
+
+        var trig = new GameObject("RampTop");
+        trig.transform.SetParent(Root, false);
+        trig.transform.localPosition = new Vector3((x0 + x1) * 0.5f, top + 0.3f, zEnd - 0.5f);
+        var bc = trig.AddComponent<BoxCollider>();
+        bc.isTrigger = true;
+        bc.size = new Vector3(x1 - x0, 0.6f, 0.5f);
+        trig.AddComponent<RampTop>();
+
+        // Entrance arrow lamp (lights when the ramp is lit for multiball / jackpot)
+        var lampMat = NewLit(Palette.Playfield, 0.9f, 0f, Palette.Accent);
+        var lamp = Box("RampLamp", new Vector3((x0 + x1) * 0.5f, 0.003f, zStart - 0.9f), new Vector3(0.5f, 0.004f, 0.5f), lampMat);
+        lamp.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
+        Destroy(lamp);
+        RampLamp = AddGlow(lamp, lampMat, Palette.Accent, 0.25f, ambient: false);
+
+        // Habitrail: from the ramp top, swing left over the orbit lane and down the left side, then drop
+        // into the left inlane above the guide.
+        HabitrailPath = new[]
+        {
+            new Vector3(-2.97f, top + 0.26f, zEnd - 0.45f),
+            new Vector3(-3.3f, top + 0.35f, zEnd + 0.15f),
+            new Vector3(-4.2f, top + 0.35f, zEnd + 0.1f),
+            new Vector3(-4.62f, top + 0.3f, zEnd - 0.6f),
+            new Vector3(-4.62f, 0.95f, 0f),
+            new Vector3(-4.62f, 0.75f, -3.6f),
+            new Vector3(-4.45f, 0.26f, -4.75f),
+        };
+        var wire = NewLit(Palette.Light, 0.95f, 0.9f, Palette.Primary * 0.25f);
+        for (int i = 0; i < HabitrailPath.Length - 2; i++)
+        {
+            var a = HabitrailPath[i]; var b = HabitrailPath[i + 1];
+            var side = Vector3.Cross(Vector3.up, (b - a).normalized).normalized * 0.22f;
+            foreach (var o in new[] { side, -side, Vector3.down * 0.24f })
+            {
+                var w = SlopedBox("Wire", a + o, b + o, 0.04f, 0.04f, wire);
+                w.transform.localPosition -= Vector3.up * 0.02f;
+                Destroy(w);
+            }
+        }
+    }
+
+    void BuildSpinner()
+    {
+        // In the left orbit lane, between the side wall and the ramp's left rail.
+        const float z = 1.2f, xL = -5.0f, xR = -3.72f;
+        var post = Mat("post", Palette.Rails, 0.6f, 0.3f);
+        foreach (var x in new[] { xL + 0.05f, xR - 0.05f })
+            Destroy(Box("SpinnerPost", new Vector3(x, 0.55f, z), new Vector3(0.08f, 1.1f, 0.08f), post));
+        Destroy(Box("SpinnerBar", new Vector3((xL + xR) * 0.5f, 1.08f, z), new Vector3(xR - xL, 0.06f, 0.08f), post));
+
+        var spinner = new GameObject("Spinner");
+        spinner.transform.SetParent(Root, false);
+        spinner.transform.localPosition = new Vector3((xL + xR) * 0.5f, 0.3f, z);
+        var bc = spinner.AddComponent<BoxCollider>();
+        bc.isTrigger = true;
+        bc.size = new Vector3(xR - xL, 0.6f, 0.3f);
+
+        var pivot = new GameObject("Plate").transform;
+        pivot.SetParent(spinner.transform, false);
+        pivot.localPosition = new Vector3(0f, 0.75f, 0f);
+        var plateMat = NewLit(Palette.Light, 0.95f, 0.8f, Palette.Primary * 0.6f);
+        var plate = Box("PlateMesh", Vector3.zero, new Vector3(xR - xL - 0.2f, 0.4f, 0.03f), plateMat);
+        plate.transform.SetParent(pivot, false);
+        plate.transform.localPosition = new Vector3(0f, -0.22f, 0f);
+        Destroy(plate);
+        var sp = spinner.AddComponent<Spinner>();
+        sp.plate = pivot;
+    }
+
+    void BuildDropTargets()
+    {
+        // Bank of three on the right, facing the playfield centre, with a backstop wall behind.
+        var backMat = Mat("wall", Palette.Rails, 0.6f, 0.3f);
+        var backCap = NewLit(Palette.Shadow, 0.5f, 0f, Palette.Props);
+        Polyline("TargetBack", new List<Vector2> { new(3.95f, -1.0f), new(3.95f, 1.8f) }, 0.15f, backMat, backCap, Palette.Props);
+
+        foreach (var z in new[] { -0.45f, 0.4f, 1.25f })
+        {
+            var mat = NewLit(Palette.Light, 0.8f, 0.2f, Palette.Secondary);
+            var t = Box("DropTarget", new Vector3(3.68f, 0.3f, z), new Vector3(0.14f, 0.6f, 0.62f), mat);
+            t.GetComponent<Collider>().sharedMaterial = wallPhys;
+            AddGlow(t, mat, Palette.Secondary, 1.6f, ambient: false);
+            var rb = t.AddComponent<Rigidbody>();
+            rb.isKinematic = true;
+            DropTargets.Add(t.AddComponent<DropTarget>());
+        }
+    }
+
+    GameObject SlopedBox(string name, Vector3 a, Vector3 b, float thickness, float height, Material m)
+    {
+        var d = b - a;
+        var go = Box(name, (a + b) * 0.5f + Vector3.up * (height * 0.5f), new Vector3(thickness, height, d.magnitude), m);
+        go.transform.localRotation = Quaternion.LookRotation(d, Vector3.up);
+        return go;
     }
 
     // ---------------- helpers ----------------
