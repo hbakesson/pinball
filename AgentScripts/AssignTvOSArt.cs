@@ -1,5 +1,5 @@
 // Edit mode: import Assets/AppIcons/*.png (from RenderTvOSArt.cs) and assign them as the tvOS
-// layered app icon (back = table, front = title) and the Top Shelf images.
+// layered app icon (back = table, front = title). No Top Shelf images (they added ~20 MB).
 using UnityEditor.Build;
 var tvos = NamedBuildTarget.tvOS;
 AssetDatabase.Refresh();
@@ -29,7 +29,7 @@ foreach (var kind in PlayerSettings.GetSupportedIconKinds(tvos))
             // Layer order is front-to-back; Apple requires the last (back) layer to be fully opaque.
             icon.SetTextures(Load($"tvos_icon_front_{size}", true), Load($"tvos_icon_back_{size}", false));
         else
-            icon.SetTexture(Load($"tvos_topshelf_{size}", false));
+            icon.SetTexture(null);   // Top Shelf: left empty to keep the app small
         log.AppendLine($"{kind} {size} layers={icon.layerCount}");
     }
     PlayerSettings.SetPlatformIcons(tvos, kind, icons);

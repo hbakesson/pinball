@@ -1,4 +1,4 @@
-// Play mode: renders the tvOS app icon layers and Top Shelf images from the live table into Assets/AppIcons/.
+// Play mode: renders the tvOS app icon layers from the live table into Assets/AppIcons/.
 // Back layer = the lit table; front layer = transparent neon "PINPALL" title (parallax on Apple TV).
 // Then run AssignTvOSArt.cs in Edit mode to import and assign them.
 await Wait.Until(() => EditorApplication.isPlaying && PinballGame.I != null && Time.frameCount > 60, timeoutMs: 30000);
@@ -85,14 +85,6 @@ Texture2D Title(int w, int h, float heightFrac)
     return Render(tcam, w, h, true);
 }
 
-static Texture2D Over(Texture2D back, Texture2D front)
-{
-    var a = back.GetPixels(); var f = front.GetPixels();
-    for (int i = 0; i < a.Length; i++) { var c = f[i]; a[i] = Color.Lerp(a[i], new Color(c.r, c.g, c.b, 1f), c.a); }
-    var t = new Texture2D(back.width, back.height, TextureFormat.RGBA32, false);
-    t.SetPixels(a); t.Apply(); return t;
-}
-
 void Save(Texture2D t, string name) => System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, name + ".png"), t.EncodeToPNG());
 
 var log = new System.Text.StringBuilder();
@@ -103,14 +95,6 @@ foreach (var (w, h) in new[] { (1280, 768), (800, 480), (400, 240) })
     Save(Render(cam, w, h, false), $"tvos_icon_back_{w}x{h}");
     Save(Title(w, h, 0.34f), $"tvos_icon_front_{w}x{h}");
     log.AppendLine($"icon {w}x{h}");
-}
-// Top Shelf (wide): whole table from the side, title composited on.
-foreach (var (w, h) in new[] { (1920, 720), (3840, 1440), (2320, 720), (4640, 1440) })
-{
-    Pose(new Vector3(-13f, 9f, -2f), new Vector3(0.5f, 0f, 0.5f), 48f);
-    var back = Render(cam, w, h, false);
-    Save(Over(back, Title(w, h, 0.3f)), $"tvos_topshelf_{w}x{h}");
-    log.AppendLine($"topshelf {w}x{h}");
 }
 Object.Destroy(camGo); Object.Destroy(textCamGo); Object.Destroy(textGo);
 return log.ToString();
