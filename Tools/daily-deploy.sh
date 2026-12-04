@@ -172,10 +172,14 @@ fi
 
 log "Bygger $APP_NAME för \"$DEVICE_NAME\" ($udid) från $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)."
 
+# DEPLOYMENT_POSTPROCESSING + STRIP_INSTALLED_PRODUCT tar bort symboltabellerna
+# ur appen (som vid Archive): 109 MB → 78 MB. Symbolerna sparas i .dSYM-filer
+# bredvid appen i $DERIVED, så kraschloggar går fortfarande att läsa.
 for attempt in 1 2; do
     if ! xcodebuild -project "$REPO/atv_build/Unity-iPhone.xcodeproj" -scheme Unity-iPhone \
             -configuration Release -destination "id=$udid" \
             -derivedDataPath "$DERIVED" -allowProvisioningUpdates \
+            DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES \
             build > "$STATE_DIR/last-build.log" 2>&1; then
         log "Bygget misslyckades, försöker igen om 15 minuter. Se $STATE_DIR/last-build.log"
         grep -E "error:" "$STATE_DIR/last-build.log" | head -5
