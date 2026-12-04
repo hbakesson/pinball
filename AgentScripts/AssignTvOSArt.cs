@@ -26,7 +26,8 @@ foreach (var kind in PlayerSettings.GetSupportedIconKinds(tvos))
     {
         string size = $"{icon.width}x{icon.height}";
         if (icon.maxLayerCount > 1)
-            icon.SetTextures(Load($"tvos_icon_back_{size}", false), Load($"tvos_icon_front_{size}", true));
+            // Layer order is front-to-back; Apple requires the last (back) layer to be fully opaque.
+            icon.SetTextures(Load($"tvos_icon_front_{size}", true), Load($"tvos_icon_back_{size}", false));
         else
             icon.SetTexture(Load($"tvos_topshelf_{size}", false));
         log.AppendLine($"{kind} {size} layers={icon.layerCount}");

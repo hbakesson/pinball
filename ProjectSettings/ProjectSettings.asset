@@ -436,22 +436,22 @@ PlayerSettings:
   - m_BuildTarget: tvOS
     m_Icons:
     - m_Textures:
-      - {fileID: 2800000, guid: 4a4414857759b410aa46490ba56a0dbe, type: 3}
       - {fileID: 2800000, guid: 160a779aa568f4dbbbeec2adf1250782, type: 3}
+      - {fileID: 2800000, guid: 4a4414857759b410aa46490ba56a0dbe, type: 3}
       m_Width: 1280
       m_Height: 768
       m_Kind: 0
       m_SubKind: 
     - m_Textures:
-      - {fileID: 2800000, guid: 093c2507d15d34f4596d35e26a8f8289, type: 3}
       - {fileID: 2800000, guid: 2463f83fbf970401b919285074df0340, type: 3}
+      - {fileID: 2800000, guid: 093c2507d15d34f4596d35e26a8f8289, type: 3}
       m_Width: 800
       m_Height: 480
       m_Kind: 0
       m_SubKind: 
     - m_Textures:
-      - {fileID: 2800000, guid: e46f7044952a94e5c9158519b91b01c5, type: 3}
       - {fileID: 2800000, guid: 5ebb4d7bd161144dcaaebc0a7db83913, type: 3}
+      - {fileID: 2800000, guid: e46f7044952a94e5c9158519b91b01c5, type: 3}
       m_Width: 400
       m_Height: 240
       m_Kind: 0
