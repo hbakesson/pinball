@@ -1,4 +1,4 @@
-// Exports the Apple TV Xcode project to Builds/tvOS (open Unity-iPhone.xcodeproj, pick your team, Run).
+// Exports the Apple TV Xcode project to atv_build (open Unity-iPhone.xcodeproj, pick your team, Run).
 // Switches the Editor to tvOS for the build and back to macOS afterwards.
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -24,12 +24,14 @@ PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.tvOS, bundleId);
 PlayerSettings.tvOS.sdkVersion = tvOSSdkVersion.Device;
 PlayerSettings.tvOS.requireExtendedGameController = false;   // the Siri Remote alone can play
 PlayerSettings.iOS.appleEnableAutomaticSigning = true;        // Xcode signs once a team is picked
+PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.tvOS, ManagedStrippingLevel.High); // smaller app
+PlayerSettings.stripEngineCode = true;
 AssetDatabase.SaveAssets();
 
 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
 {
     scenes = new[] { scenePath },
-    locationPathName = "Builds/tvOS",
+    locationPathName = "atv_build",
     target = BuildTarget.tvOS,
     targetGroup = BuildTargetGroup.tvOS,
     options = BuildOptions.None,

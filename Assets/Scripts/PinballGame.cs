@@ -350,7 +350,7 @@ public class PinballGame : MonoBehaviour
         InvokeRepeating(nameof(RefreshReflections), 0.2f, 0.25f);
     }
 
-    void RefreshReflections() { if (probe) probe.RenderProbe(); }
+    [UnityEngine.Scripting.Preserve] void RefreshReflections() { if (probe) probe.RenderProbe(); }
 
     Rigidbody CreateBall(int index)
     {

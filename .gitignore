@@ -141,3 +141,7 @@ crashlytics-build.properties
 /Assets/Captures/
 /Assets/Captures.meta
 /Screenshots/
+
+# Exported Xcode project (Apple TV) and macOS junk
+/atv_build/
+.DS_Store
