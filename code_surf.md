@@ -382,12 +382,20 @@ theme's colours, and keeps the brightness. During overdrive every lamp turns gol
 ### `Composer`: offline synth
 
 Pure C# with no Unity API, so it can run on a worker thread. It renders a 16-bar loop as **four
-sample-locked stereo stems**: drums, bass, harmony (supersaw pad plus arpeggio), and lead.
+sample-locked stereo stems**: drums, bass, harmony (supersaw pad, plus an arpeggio in the verse
+and chord stabs in the chorus), and lead.
 
-- **Songs are data:** tempo, a chord voicing and bass root per bar, and a melody. There are two:
-  *Neon Ricochet* (A minor, 112 BPM) and *Chrome Horizon* (D minor, 124 BPM).
-- **Drums:** four-on-the-floor kick, snare and clap with 80s gated reverb, 16th-note hats, and tom
-  fills.
+- **Songs are data:** tempo, a 4-note chord voicing and bass root per bar, and a melody. There are
+  two: *Neon Ricochet* (A minor, 118 BPM) and *Chrome Horizon* (D minor, 126 BPM).
+- **Pop form inside the loop:** bars 0–7 are the verse (a syncopated call-and-response hook).
+  Bar 7 builds with a snare roll and a noise riser, and its last beat drops out kick, bass and
+  stabs. Bars 8–15 are the chorus: an impact boom and crash, syncopated chord stabs, a held sub
+  under bouncing octave bass, open hats, and the hook doubled an octave up. Section rules live in
+  `IsChorus`/`InDropGap`.
+- **Lead:** a "vocal chop" synth: detuned saws through three formant band-passes that cycle
+  through sung vowels (ah/oh/ee/ay), with a pitch scoop into each note and delayed vibrato.
+- **Drums:** punchy four-on-the-floor kick, layered clap with a short plate, swung 16th hats,
+  woodblock perc, and triplet hat rolls at phrase ends.
 - **Effects:** sidechain-style pump, ping-pong delay, and a Freeverb-style reverb. Both delay and
   reverb run two passes, so the tails wrap seamlessly around the loop.
 - **Mix:** each stem is brought to a target loudness, then everything is normalised together.
