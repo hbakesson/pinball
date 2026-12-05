@@ -124,6 +124,7 @@ public class Spectacle : MonoBehaviour
         Ring(at, Palette.Light, 2f + 5f * tier, 0.4f);
         if (tier >= 0.3f) LightWave(at);
         if (tier >= 0.75f) StartCoroutine(DelayedRing(at, c, 3f + 10f * tier, 0.12f));
+        LampShow.I?.Burst(c, 0.4f + 0.6f * tier);
 
         var game = PinballGame.I;
         if (game && game.State == GameState.Playing)

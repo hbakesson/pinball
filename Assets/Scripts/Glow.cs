@@ -11,6 +11,12 @@ public class Glow : MonoBehaviour
     float level;
     Vector3 baseScale;
     float pop;
+    // Colour layers on top of the theme colour (brightness is kept): a steady tint the lamp show
+    // drives, and a flash tint that fades out on its own (rainbow bumpers).
+    [System.NonSerialized] public Color tint;
+    [System.NonSerialized] public float tintAmount;
+    Color flashTint;
+    float flashTintAmount;
 
     static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
 
@@ -29,18 +35,33 @@ public class Glow : MonoBehaviour
 
     public void SetIdle(float v) { idle = v; }
 
+    public void FlashTint(Color c, float popAmount = 0.15f)
+    {
+        flashTint = c;
+        flashTintAmount = 1f;
+        Flash(popAmount);
+    }
+
     void Update()
     {
         if (!mat) return;
         level = Mathf.Lerp(level, idle, 1f - Mathf.Exp(-decay * Time.deltaTime));
         pop = Mathf.Lerp(pop, 0f, 1f - Mathf.Exp(-14f * Time.deltaTime));
+        flashTintAmount = Mathf.MoveTowards(flashTintAmount, 0f, Time.deltaTime * 1.4f);
         transform.localScale = new Vector3(baseScale.x * (1f + pop), baseScale.y, baseScale.z * (1f + pop));
         Apply();
     }
 
     void Apply()
     {
-        mat.SetColor(EmissionId, color * level);
+        var c = color;
+        if (tintAmount > 0.001f || flashTintAmount > 0.001f)
+        {
+            float m = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+            c = Color.Lerp(c, tint * m, tintAmount);
+            c = Color.Lerp(c, flashTint * m, flashTintAmount);
+        }
+        mat.SetColor(EmissionId, c * level);
         if (lamp) lamp.intensity = level * lampScale;
     }
 }

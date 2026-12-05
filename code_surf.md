@@ -86,6 +86,7 @@ flowchart TD
         HUD[Hud<br/>all UI]
         FX[Fx<br/>sparks, confetti, score popups]
         SP[Spectacle<br/>hit-stop, slow-mo, shockwaves, post-FX punch]
+        LS[LampShow<br/>neon chase, heat, colour floods]
         CM[Cinemachine cameras + post-FX volume]
     end
     subgraph Audio
@@ -307,6 +308,7 @@ multiply by `Multiplier` (1–5), and by 3 during overdrive.
 | **Overdrive** (wizard mode) | Unlocked after 2 multiballs. The next lit ramp starts it instead of multiball: 30 s, every score ×3, all lamps gold, music pitched up, and ball save for the whole mode. At the end it shows the overdrive total |
 | **Combos** | Ramp, orbit, and target-bank shots within 4 s of each other chain into a combo, which gives `2500 × combo × multiplier` |
 | **Extra balls** | At 75k, 200k, and 400k |
+| **Milestones** | Every 50,000 (`milestoneEvery`): a banner in the next neon colour, confetti, a tier-0.4 moment, and a lamp flood. Skipped on the frame an extra ball lands |
 | **Orbit** | A fast pass through the spinner lane gives 1,000 and counts as a combo shot |
 
 Big events call `Spectacle.I.Moment(position, colour, tier)`. The tier, from about 0.3 for lanes
@@ -367,6 +369,26 @@ One manager, so effects never fight each other:
 - **Ball trails:** the faster the ball, the longer and wider its trail and the brighter its halo.
 - **Who owns time:** pause owns `timeScale`. If the state leaves Playing during a slow-mo,
   `Spectacle` aborts. `CancelTime()` is called on title and game start.
+
+### `LampShow`: colour life
+
+Drives a tint layer on the **decorative** lamps only (`TableBuilder.AmbientGlows`), never the
+gameplay lamps (lanes, targets, ramp), so guidance stays readable. Colours come from
+`Palette.Neon`, a loop of six art-bible neons (`Palette.NeonAt(t)`), and each lamp's place in the
+chase comes from its position on the table.
+
+| State | Look |
+|---|---|
+| Title | Slow neon sweep up the table (attract) |
+| Play | Gentle drift; strength grows with the multiplier and **heat** (each `Score` adds heat, which decays) |
+| Multiball | Fast, full-strength chase |
+| Overdrive | Off, so the all-gold look shows |
+
+`Spectacle.Moment` calls `LampShow.Burst(colour)`, so every big moment floods the table with its
+colour. **Rainbow bumpers:** each pop-bumper hit steps to the next neon colour
+(`NextBumperColor`), and the cap flash (`Glow.FlashTint`), ring and score popup all match.
+`Glow` keeps the theme colour and layers `tint`/`tintAmount` and a self-fading flash tint on top,
+preserving brightness.
 
 ### Look and themes
 

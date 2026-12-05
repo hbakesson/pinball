@@ -17,10 +17,12 @@ public class PopBumper : MonoBehaviour
         var v = c.rigidbody.linearVelocity;
         float along = Mathf.Max(kick, Vector3.Dot(v, dir));
         c.rigidbody.linearVelocity = dir * along + (v - Vector3.Dot(v, dir) * dir) * 0.5f;
-        if (glow) glow.Flash(0.18f);
-        Spectacle.I?.Ring(transform.position, Palette.Primary, 2.4f);
+        // Rainbow bumpers: every hit steps to the next neon colour (cap, ring and score popup match).
+        var col = LampShow.I ? LampShow.I.NextBumperColor() : Palette.Primary;
+        if (glow) glow.FlashTint(col, 0.18f);
+        Spectacle.I?.Ring(transform.position, col, 2.4f);
         Sfx.I?.Play(Sfx.I.Bumper, 0.9f);
-        PinballGame.I?.Score(points, c.rigidbody.position, Palette.Primary, 0.06f);
+        PinballGame.I?.Score(points, c.rigidbody.position, col, 0.06f);
         if (PinballGame.I && PinballGame.I.State == GameState.Playing) Progress.Add(Stat.Bumpers);
     }
 }

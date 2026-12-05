@@ -40,6 +40,7 @@ public class PinballGame : MonoBehaviour
     public int comboPoints = 2500;
     public float comboWindow = 4f;
     public int[] extraBallAt = { 75000, 200000, 400000 };
+    public int milestoneEvery = 50000;                  // banner + confetti + lamp flood each time
     [Header("Overdrive (wizard mode)")]
     public int overdriveAfterMultiballs = 2;
     public float overdriveSeconds = 30f;
@@ -85,6 +86,7 @@ public class PinballGame : MonoBehaviour
     // Overdrive: wizard mode unlocked by playing multiballs.
     int multiballsPlayed;
     bool overdrive;
+    int nextMilestone = 50000;
     float overdriveUntil;
     int overdriveTotal;
     Glow[] tintGlows;
@@ -159,6 +161,7 @@ public class PinballGame : MonoBehaviour
         Effects.transform.SetParent(transform, false);
         Effects.Build(mainCam);
         gameObject.AddComponent<Spectacle>().Init(postProfile, gameCam, Table.Root);
+        gameObject.AddComponent<LampShow>().Init(Table);
 
         Ui = new GameObject("UI").AddComponent<Hud>();
         Ui.transform.SetParent(transform, false);
@@ -436,6 +439,7 @@ public class PinballGame : MonoBehaviour
         lastShotTime = -10f;
         extraBalls = 0;
         nextExtra = 0;
+        nextMilestone = milestoneEvery;
         multiballsPlayed = 0;
         EndOverdrive(silent: true);
         CancelEntry();
@@ -519,6 +523,17 @@ public class PinballGame : MonoBehaviour
             if (skillArmed && skillUntil < 0f) skillUntil = Time.time + 5f;
             return;
         }
+    }
+
+    void Milestone(int reached)
+    {
+        var c = Palette.Neon[(reached / Mathf.Max(1, milestoneEvery)) % Palette.Neon.Length];
+        var at = Ball ? Ball.position : new Vector3(0f, 0.5f, 0f);
+        Sfx.I.Play(Sfx.I.Sting, 0.7f, 0f, 1.1f);
+        Ui.Message(reached.ToString("N0") + "!", c, 1f);
+        Effects.Confetti(at, 35);
+        Spectacle.I.Moment(at, c, 0.4f);
+        LampShow.I?.Burst(c, 1f);
     }
 
     public void OnDrain(Rigidbody b)
@@ -827,6 +842,7 @@ public class PinballGame : MonoBehaviour
         Effects.FloatText("+" + gained.ToString("N0"), at, color);
         if (shake > 0f) Shake(new Vector3(Random.Range(-1f, 1f), 0f, Random.Range(-1f, 1f)).normalized * shake);
         Ui.Punch(Ui.ScoreText.rectTransform, 0.06f);
+        LampShow.I?.AddHeat();
     }
 
     // For rapid small scores (spinner): no popups, just the counter.
@@ -1416,8 +1432,10 @@ public class PinballGame : MonoBehaviour
         }
 
         // Extra ball thresholds
+        bool extraNow = false;
         if (nextExtra < extraBallAt.Length && ScoreValue >= extraBallAt[nextExtra])
         {
+            extraNow = true;
             nextExtra++;
             extraBalls++;
             Progress.Add(Stat.ExtraBalls);
@@ -1426,6 +1444,14 @@ public class PinballGame : MonoBehaviour
             Ui.Message("EXTRA BALL", Palette.Accent, 1.4f);
             Spectacle.I.Moment(Ball ? Ball.position : Vector3.zero, Palette.Accent, 0.55f);
             RefreshHud();
+        }
+
+        // Score milestones: a colourful beat every milestoneEvery points (quiet if an extra ball just landed).
+        if (ScoreValue >= nextMilestone)
+        {
+            int reached = nextMilestone;
+            while (ScoreValue >= nextMilestone) nextMilestone += milestoneEvery;
+            if (!extraNow) Milestone(reached);
         }
 
         // Goal hint: one clear next step.
