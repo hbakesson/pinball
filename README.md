@@ -66,7 +66,8 @@ The Apple TV app is about 60 MB. These keep it small:
 
 - Only the packages and engine modules the game uses are in `Packages/manifest.json`.
 - The tvOS build uses Managed Stripping Level **High** (set by `BuildTvOS.cs`). Methods called only
-  by name, such as through `InvokeRepeating`, need `[Preserve]`.
+  by name, such as through `InvokeRepeating`, need `[Preserve]`. Engine components the code never names,
+  such as the colliders `CreatePrimitive` adds, must be kept in `Assets/link.xml`.
 - `daily-deploy.sh` strips symbols (`DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES`).
   The symbols are kept in `.dSYM` files next to the app. A plain Run from Xcode skips this and gives
   an app about 18 MB larger.

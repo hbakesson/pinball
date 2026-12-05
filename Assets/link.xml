@@ -1,0 +1,12 @@
+<!--
+  Managed Stripping High + Strip Engine Code remove engine classes the code never names.
+  GameObject.CreatePrimitive adds these colliders inside the engine, so keep them explicitly
+  (without this, the Apple TV build logs "Can't add component because class 'SphereCollider'
+  doesn't exist" and the ball is never created).
+-->
+<linker>
+  <assembly fullname="UnityEngine.PhysicsModule">
+    <type fullname="UnityEngine.SphereCollider" preserve="all" />
+    <type fullname="UnityEngine.CapsuleCollider" preserve="all" />
+  </assembly>
+</linker>
