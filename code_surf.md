@@ -539,7 +539,7 @@ the Editor through the `com.unity.pipeline` CLI, for example
 | Group | Scripts | What they do |
 |---|---|---|
 | Setup | `SetupScene`, `MakeMaterials` | Create the one-component scene and the material templates in `Resources/` |
-| Builds | `BuildMac`, `BuildTvOS` | Build `Builds/Pinpall.app`, or export the Xcode project to `atv_build/`. `BuildTvOS` also sets the bundle id, signing, and Managed Stripping High |
+| Builds | `BuildMac`, `BuildTvOS` | Build `Builds/Pinpall.app`, or export the Xcode project to `atv_build/`. `BuildTvOS` also sets the bundle id, signing, and Managed Stripping High. After any tvOS build, `Assets/Editor/TvOSXcodeFixes.cs` patches the Xcode project to clear its warnings (opaque Top Shelf placeholders, IL2CPP libc++/libtool noise, run-script phase, UnityFramework deprecations, recommended-settings prompt) |
 | App icon | `RenderTvOSArt` (Play mode), `AssignTvOSArt` (Edit mode) | Render the layered tvOS icon from the live table, then assign it |
 | Play tests | `Test*` (Flow, Gameplay, Features, Multiball, ScoresWizard, Retention, Spectacle, Gamepad, Music…) | Drive the running game through the `Debug*` input flags and the public state, then check the results |
 | Debugging | `Trace*`, `Show*`, `Scan`, `DbgTex`, `AnalyzeMusic`, `RetA/RetB` | One-off probes and screenshot setups |

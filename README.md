@@ -70,8 +70,10 @@ The Apple TV app is about 60 MB. These keep it small:
 - `daily-deploy.sh` strips symbols (`DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES`).
   The symbols are kept in `.dSYM` files next to the app. A plain Run from Xcode skips this and gives
   an app about 18 MB larger.
-- There are no Top Shelf images (they took about 18 MB). Xcode warns about the empty placeholders.
-  The App Store requires them.
+- There is no Top Shelf artwork (it took about 18 MB). `Assets/Editor/TvOSXcodeFixes.cs` fills Unity's
+  transparent placeholders with solid colour after each tvOS build, which costs nothing in size.
+  The App Store requires real artwork. The same script also clears the other Xcode warnings
+  (see its header comment).
 
 ## Project layout
 
