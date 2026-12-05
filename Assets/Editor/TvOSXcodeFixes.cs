@@ -15,7 +15,8 @@ using UnityEngine;
 //   3. libtool "has no symbols": High stripping leaves some IL2CPP objects empty. Filter the line.
 //   4. "Run Script will be run during every build": mark the IL2CPP phase as always-run (it is).
 //   5. UnityFramework deprecation warnings come from Unity's own trampoline code: hide them there.
-//   6. "Update to recommended settings": record the current Xcode as already checked.
+//   6. "Update to recommended settings": record the current Xcode as already checked, and keep
+//      User Script Sandboxing off (that newer default breaks the IL2CPP Run Script).
 public static class TvOSXcodeFixes
 {
     [PostProcessBuild(100)]
@@ -52,6 +53,11 @@ public static class TvOSXcodeFixes
         var proj = new PBXProject();
         proj.ReadFromFile(pbxPath);
         proj.AddBuildProperty(proj.GetUnityFrameworkTargetGuid(), "OTHER_CFLAGS", "-Wno-deprecated-declarations");
+        // Marking the project as checked by a modern Xcode (below) turns on its default User Script
+        // Sandboxing, which blocks the IL2CPP Run Script from reading/writing the project folder.
+        // Unity's scripts need that access, so keep sandboxing off everywhere.
+        foreach (var guid in new[] { proj.ProjectGuid(), proj.GetUnityMainTargetGuid(), proj.GetUnityFrameworkTargetGuid(), proj.TargetGuidByName("GameAssembly") })
+            if (!string.IsNullOrEmpty(guid)) proj.SetBuildProperty(guid, "ENABLE_USER_SCRIPT_SANDBOXING", "NO");
         string s = proj.WriteToString();
 
         // IL2CPP: silence libc++'s #warning, and drop libtool's empty-object notices (keeping the exit code).
