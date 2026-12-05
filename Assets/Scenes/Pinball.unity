@@ -153,7 +153,7 @@ MonoBehaviour:
   multiballSaveSeconds: 10
   maxBalls: 3
   gravity: {x: 0, y: -24, z: -8}
-  flipperSpeed: 2400
+  flipperSpeed: 3200
   bumperKick: 15
   slingKick: 12
   ballMaxSpeed: 40

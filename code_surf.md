@@ -138,7 +138,7 @@ Key ideas:
 What happens when the scene loads (`PinballGame.Awake`, then `Start`):
 
 1. **Global settings.** Frame rate (120, or 60 on Apple TV), physics at **240 Hz**
-   (`fixedDeltaTime = 1/240`), and tilted gravity `(0, -24, -8)`. The −Z part rolls the ball
+   (`fixedDeltaTime = 1/240`, `maximumDeltaTime = 1/15` so a hitch can't trigger a long catch-up stall), and tilted gravity `(0, -24, -8)`. The −Z part rolls the ball
    towards the flippers. The game also loads the best score.
 2. **`BuildLighting`** adds one dim, cool directional key light, trilight ambient, and
    exponential fog. There is no skybox.
@@ -226,7 +226,7 @@ physically, flash the lamp, play a sound, then call `PinballGame`.
 | Part | Trigger | Physics | Reports |
 |---|---|---|---|
 | `Flipper` | `PinballInput.Left/Right` in `FixedUpdate` | Rotates a kinematic rigidbody with `MoveRotation` at `speed` °/s between the rest and active angles | `OnFlipperPressed(left)` on press |
-| `Plunger` | Hold `PinballInput.Plunger` | Charges 0→1 over 0.9 s and pulls the rod back. On release, the launch speed is lerped between min and max | `Launch(speed)` |
+| `Plunger` | Hold `PinballInput.Plunger` | Charges 0→1 over 0.6 s and pulls the rod back. On release, the launch speed is lerped between min (24, enough to clear the lane even on a tap) and max | `Launch(speed)` |
 | `PopBumper` | `OnCollisionEnter` | Pushes the ball radially with at least `kick` and damps the tangential part | `Score(100)`, plus `Spectacle.Ring` and `Progress.Add(Bumpers)` |
 | `Slingshot` | `OnCollisionEnter` | Kicks along `kickDir`, but only when the ball hits the inner face | `Score(10)` and a ring |
 | `Spinner` | `OnTriggerEnter` | Spin speed is proportional to the ball's Z speed and decays with friction | `ScoreQuiet(50)` per half turn. `OnOrbitShot` if the ball went fast up the orbit |
@@ -356,8 +356,9 @@ One manager, so effects never fight each other:
 
 - **`Ring`** draws a flat shockwave on the playfield. Small hits use it (bumpers, slingshots).
 - **`Moment(tier)`** is for big events. It adds:
-  - **Hit-stop:** `timeScale` drops to 0.03 for 35–95 ms.
-  - **Slow-mo:** at tier ≥ 0.5, it holds 0.3× and then eases back to 1×.
+  - **Hit-stop:** only at tier ≥ 0.75; `timeScale` drops to 0.05 for 40–50 ms.
+  - **Slow-mo:** only at tier ≥ 0.9; it holds 0.5× and then eases back to 1× over ≤ 0.5 s.
+  - **Player input wins:** any flipper press calls `PlayerActed`, which ends the effect and restores 1×, because time effects slow the flippers too.
   - **Post-FX punch:** bloom, chromatic aberration, and lens distortion pulse, then decay.
   - **Camera FOV kick.**
   - **Shockwave rings,** with a second delayed ring at tier ≥ 0.75.

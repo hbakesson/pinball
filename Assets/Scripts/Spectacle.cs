@@ -13,10 +13,14 @@ public class Spectacle : MonoBehaviour
     public static Spectacle I { get; private set; }
 
     [Header("Hit-stop / slow-mo")]
-    public float freezeScale = 0.03f;
-    public float freezeBase = 0.035f, freezePerTier = 0.06f;   // unscaled seconds
-    public float slowScale = 0.3f;
-    public float slowPerTier = 0.9f;                            // unscaled seconds of slow-mo at tier 1
+    // Kept short and reserved for big moments: time effects slow the flippers too, and pinball lives
+    // on responsiveness. Any flipper press cancels them (PlayerActed).
+    public float freezeScale = 0.05f;
+    public float freezeMinTier = 0.75f;                         // only jackpot-class moments freeze
+    public float freezeBase = 0.02f, freezePerTier = 0.03f;     // unscaled seconds
+    public float slowMinTier = 0.9f;
+    public float slowScale = 0.5f;
+    public float slowPerTier = 0.5f;                            // unscaled seconds of slow-mo at tier 1
     [Header("Post punch")]
     public float bloomPunch = 2.2f, chromaPunch = 0.65f, lensPunch = -0.32f, pulseDecay = 5f;
     [Header("Camera")]
@@ -148,8 +152,9 @@ public class Spectacle : MonoBehaviour
     IEnumerator TimeRoutine(float tier)
     {
         var game = PinballGame.I;
-        float freeze = freezeBase + freezePerTier * tier;
-        float slow = tier >= 0.5f ? slowPerTier * tier : 0f;
+        float freeze = tier >= freezeMinTier ? freezeBase + freezePerTier * tier : 0f;
+        float slow = tier >= slowMinTier ? slowPerTier * tier : 0f;
+        if (freeze <= 0f && slow <= 0f) { timeCo = null; yield break; }
 
         Time.timeScale = freezeScale;
         for (float t = 0f; t < freeze; t += Time.unscaledDeltaTime)
@@ -180,6 +185,14 @@ public class Spectacle : MonoBehaviour
     {
         if (timeCo != null) StopCoroutine(timeCo);
         timeCo = null;
+    }
+
+    // The player flipped: snap back to full speed so the flippers answer at once.
+    public void PlayerActed()
+    {
+        if (timeCo == null) return;
+        CancelTime();
+        if (PinballGame.I.State == GameState.Playing) Time.timeScale = 1f;
     }
 
     // ---------------- per frame ----------------

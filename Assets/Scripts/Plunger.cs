@@ -2,7 +2,8 @@ using UnityEngine;
 
 public class Plunger : MonoBehaviour
 {
-    public float minSpeed = 12f, maxSpeed = 30f, chargeTime = 0.9f;
+    // minSpeed clears the lane against the -8 Z tilt (needs ~18+), so even a tap reaches the playfield.
+    public float minSpeed = 24f, maxSpeed = 30f, chargeTime = 0.6f;
     public Transform rod;
     public float Charge { get; private set; }
     Vector3 rodRest;

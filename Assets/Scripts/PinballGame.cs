@@ -21,7 +21,7 @@ public class PinballGame : MonoBehaviour
 
     [Header("Physics feel")]
     public Vector3 gravity = new(0f, -24f, -8f);     // weighty, with a little more reaction time
-    public float flipperSpeed = 2400f;                // degrees per second
+    public float flipperSpeed = 3200f;                // degrees per second
     public float bumperKick = 15f;
     public float slingKick = 12f;
     public float ballMaxSpeed = 40f;
@@ -132,6 +132,8 @@ public class PinballGame : MonoBehaviour
         I = this;
         Application.targetFrameRate = LowPowerDevice ? 60 : 120;
         Time.fixedDeltaTime = 1f / 240f;
+        // After a hitch, don't run dozens of 240 Hz steps to catch up (that is a visible stall).
+        Time.maximumDeltaTime = 1f / 15f;
         Physics.gravity = gravity;
         Physics.defaultMaxDepenetrationVelocity = 6f;
         HighScore = HighScores.Best;
@@ -508,7 +510,7 @@ public class PinballGame : MonoBehaviour
         {
             if (!InLane(b) || b.linearVelocity.magnitude > 1.5f) continue;
             b.linearVelocity = new Vector3(0f, 0f, speed);
-            Sfx.I.Play(Sfx.I.Launch, 0.8f, 0.05f, Mathf.Lerp(0.8f, 1.2f, Mathf.InverseLerp(12f, plungerMax, speed)));
+            Sfx.I.Play(Sfx.I.Launch, 0.8f, 0.05f, Mathf.Lerp(0.8f, 1.2f, Mathf.InverseLerp(24f, plungerMax, speed)));
             if (ballSaveArmed)
             {
                 ballSaveArmed = false;
