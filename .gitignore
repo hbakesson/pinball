@@ -144,4 +144,5 @@ crashlytics-build.properties
 
 # Exported Xcode project (Apple TV) and macOS junk
 /atv_build/
+/afv2/
 .DS_Store
