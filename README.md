@@ -75,6 +75,9 @@ The Apple TV app is about 60 MB. These keep it small:
   transparent placeholders with solid colour after each tvOS build, which costs nothing in size.
   The App Store requires real artwork. The same script also clears the other Xcode warnings
   (see its header comment).
+- In Xcode, don't click **Update to recommended settings** on the exported project. It turns on
+  User Script Sandboxing and the Module Verifier, which break Unity's IL2CPP script and framework
+  headers. `TvOSXcodeFixes.cs` keeps them off and stops the prompt from appearing.
 
 ## Project layout
 

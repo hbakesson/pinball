@@ -15,8 +15,10 @@ using UnityEngine;
 //   3. libtool "has no symbols": High stripping leaves some IL2CPP objects empty. Filter the line.
 //   4. "Run Script will be run during every build": mark the IL2CPP phase as always-run (it is).
 //   5. UnityFramework deprecation warnings come from Unity's own trampoline code: hide them there.
-//   6. "Update to recommended settings": record the current Xcode as already checked, and keep
-//      User Script Sandboxing off (that newer default breaks the IL2CPP Run Script).
+//   6. "Update to recommended settings": record the current Xcode as already checked, and keep the
+//      newer defaults that break Unity's project off (User Script Sandboxing blocks the IL2CPP Run
+//      Script; Module Verifier and quoted-include checks reject UnityFramework's headers).
+//      Don't click "Update to recommended settings" in Xcode: it turns those back on.
 public static class TvOSXcodeFixes
 {
     [PostProcessBuild(100)]
@@ -56,8 +58,16 @@ public static class TvOSXcodeFixes
         // Marking the project as checked by a modern Xcode (below) turns on its default User Script
         // Sandboxing, which blocks the IL2CPP Run Script from reading/writing the project folder.
         // Unity's scripts need that access, so keep sandboxing off everywhere.
+        // Xcode's "recommended settings" also add the Module Verifier and strict framework-header
+        // checks, which Unity's generated UnityFramework headers fail ("could not build module 'Test'",
+        // "double-quoted include in framework header"). Keep those off too.
         foreach (var guid in new[] { proj.ProjectGuid(), proj.GetUnityMainTargetGuid(), proj.GetUnityFrameworkTargetGuid(), proj.TargetGuidByName("GameAssembly") })
-            if (!string.IsNullOrEmpty(guid)) proj.SetBuildProperty(guid, "ENABLE_USER_SCRIPT_SANDBOXING", "NO");
+        {
+            if (string.IsNullOrEmpty(guid)) continue;
+            proj.SetBuildProperty(guid, "ENABLE_USER_SCRIPT_SANDBOXING", "NO");
+            proj.SetBuildProperty(guid, "ENABLE_MODULE_VERIFIER", "NO");
+            proj.SetBuildProperty(guid, "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER", "NO");
+        }
         string s = proj.WriteToString();
 
         // IL2CPP: silence libc++'s #warning, and drop libtool's empty-object notices (keeping the exit code).
